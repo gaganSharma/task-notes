@@ -1,6 +1,6 @@
 # TaskNotes
 
-![Version](https://img.shields.io/badge/Version-v1.1.1-purple)
+![Version](https://img.shields.io/badge/Version-v1.1.2-purple)
 ![Language](https://img.shields.io/badge/C%2B%2B-17-blue?logo=cplusplus)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?logo=windows)
 ![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-Zero-brightgreen)
@@ -16,7 +16,7 @@ A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanen
 
 - **Permanent Windows 11 Homescreen Notes Card** — Borderless native Fluent card (`DWMWA_WINDOW_CORNER_PREFERENCE`, `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_BORDER_COLOR`, configurable `LWA_ALPHA` opacity) pinned to the desktop layer via `Progman` ownership + `HWND_BOTTOM` so it stays permanently on your Windows Homescreen behind regular apps and remains visible through **`Win + D` (Show Desktop)**.
 - **Static & Lockable Placement** — **Locked (Static)** by default so clicking checkboxes or scrolling never moves it accidentally; unlock in **Dashboard → Settings** (or the System Tray menu) to drag across monitors, with automatic multi-monitor `rcWork` clamping and one-click **Reset Pos**.
-- **Wrapped Multi-Line Notes & Two-Way Sync** — Long notes wrap neatly up to 3 lines with Windows 11 accent checkboxes, mouse-wheel scrolling, and instant live two-way sync with the Tasks Dashboard (`TodoStore`).
+- **Wrapped Multi-Line Notes, Smooth Scroll & Quick `New Note +`** — Long notes wrap neatly up to 3 lines with Windows 11 accent checkboxes, smooth Precision Touchpad / mouse-wheel scrolling with a draggable Fluent scrollbar, instant live two-way sync with the Tasks Dashboard (`TodoStore`), and a bottom **`New Note +`** button to create and open a fresh Notepad page in one click.
 - **Standalone Sidebar Dashboard (`Tasks` + `Notes` Notepad + Scrollable `Settings`)** — Click **`↗`** on the homescreen widget or use the System Tray icon to open the resizable Windows 11 Dashboard:
   - **Tasks Tab**: Always-visible top direct input box (`Enter` or `✔` inserts at top), interactive checklist with strikethrough completion, hover delete (`×`), and **Clear Done**.
   - **Notes Tab (Multi-Page Text Notepad)**: Create, save, search, pin (`★`), and retrieve plain-text note pages powered by native `msftedit.dll` (with `EDIT` fallback) for multi-level Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), hybrid 1.5s auto-save + explicit `Ctrl+S` save, collapsible Pages sidebar (`Ctrl+\`), live line/column/word/char status bar, soft-trash **Undo Delete**, and atomic UTF-8 file-per-page persistence under `%LOCALAPPDATA%\TaskNotes\notes\`.
@@ -28,7 +28,7 @@ A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanen
 ## Quick Start
 
 ```powershell
-# Versioned SemVer auto-build into build/v1.1.1/ + run unit tests
+# Versioned SemVer auto-build into build/v1.1.2/ + run unit tests
 powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -RunTests
 
 # Launch the latest built version listed in package.json

@@ -371,8 +371,14 @@ DesktopNotesLayout DesktopNotesWidget::ComputeLayout(int width, int height, int 
                                std::max<int>(pad + 40, layout.badgeRect.left - gap),
                                pad + hdrH};
 
-    const int listTop = layout.headerRect.bottom + ScaleByDpi(10, dpi);
-    layout.listRect   = {pad, listTop, width - pad, std::max<int>(listTop + 40, height - pad)};
+    const int listTop    = layout.headerRect.bottom + ScaleByDpi(10, dpi);
+    const int footerBtnH = ScaleByDpi(30, dpi);
+    const int footerGap  = ScaleByDpi(10, dpi);
+    const int btnBottom  = std::max<int>(listTop + ScaleByDpi(44, dpi), height - pad);
+    const int btnTop     = std::max<int>(listTop + ScaleByDpi(24, dpi) + footerGap, btnBottom - footerBtnH);
+
+    layout.newNoteBtn = {pad, btnTop, width - pad, btnBottom};
+    layout.listRect   = {pad, listTop, width - pad, std::max<int>(listTop + ScaleByDpi(24, dpi), btnTop - footerGap)};
     return layout;
 }
 
@@ -467,6 +473,9 @@ DesktopNotesHitResult DesktopNotesWidget::HitTest(
     if (PointInRect(x, y, layout.openDashboardBtn)) {
         return {DesktopNotesAction::OpenDashboard, 0};
     }
+    if (PointInRect(x, y, layout.newNoteBtn)) {
+        return {DesktopNotesAction::CreateNewNote, 0};
+    }
     if (PointInRect(x, y, layout.listRect)) {
         for (const auto& row : rows) {
             if (PointInRect(x, y, row.rowRect)) {
@@ -488,6 +497,7 @@ bool DesktopNotesWidget::EnsureFonts(int dpi) {
     itemFont_   = CreateFluentFont(9, effectiveDpi, FW_NORMAL);
     strikeFont_ = CreateFluentFont(9, effectiveDpi, FW_NORMAL, TRUE);
     smallFont_  = CreateFluentFont(8, effectiveDpi, FW_SEMIBOLD);
+    buttonFont_ = CreateFluentFont(9, effectiveDpi, FW_SEMIBOLD);
     fontDpi_    = effectiveDpi;
     return titleFont_ != nullptr && itemFont_ != nullptr;
 }
@@ -503,6 +513,7 @@ void DesktopNotesWidget::DestroyFonts() noexcept {
     del(itemFont_);
     del(strikeFont_);
     del(smallFont_);
+    del(buttonFont_);
     fontDpi_ = 0;
 }
 
@@ -710,6 +721,29 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
     }
 
     RestoreDC(memDc, savedDc);
+
+    // Subtle footer divider + bottom "New Note +" action button
+    {
+        HPEN    footPen    = CreatePen(PS_SOLID, 1, pal.headerDivider);
+        HGDIOBJ oldFootPen = SelectObject(memDc, footPen);
+        const int footDivY = layout.newNoteBtn.top - ScaleByDpi(5, dpi);
+        MoveToEx(memDc, layout.newNoteBtn.left, footDivY, nullptr);
+        LineTo(memDc, layout.newNoteBtn.right, footDivY);
+        SelectObject(memDc, oldFootPen);
+        DeleteObject(footPen);
+
+        const bool newNoteHover = (viewModel.hovered.action == DesktopNotesAction::CreateNewNote);
+        DrawRoundedBox(memDc,
+                       layout.newNoteBtn,
+                       ScaleByDpi(7, dpi),
+                       newNoteHover ? pal.accent : pal.buttonBg,
+                       newNoteHover ? pal.accent : pal.cardBorder);
+        SelectObject(memDc, (buttonFont_ != nullptr) ? buttonFont_ : itemFont_);
+        SetTextColor(memDc, newNoteHover ? pal.accentText : pal.textPrimary);
+        RECT newNoteRc = layout.newNoteBtn;
+        DrawTextW(memDc, L"New Note +", -1, &newNoteRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
     SelectObject(memDc, oldFont);
 
     BitBlt(targetDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);

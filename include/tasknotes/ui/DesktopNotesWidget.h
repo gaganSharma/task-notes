@@ -13,7 +13,8 @@ namespace tasknotes::ui {
 enum class DesktopNotesAction {
     None = 0,
     ToggleItem,
-    OpenDashboard
+    OpenDashboard,
+    CreateNewNote
 };
 
 struct DesktopNotesHitResult {
@@ -55,6 +56,7 @@ struct DesktopNotesLayout {
     RECT badgeRect         = {0, 0, 0, 0};
     RECT openDashboardBtn  = {0, 0, 0, 0};
     RECT listRect          = {0, 0, 0, 0};
+    RECT newNoteBtn        = {0, 0, 0, 0};
 };
 
 struct DesktopNotesViewModel {
@@ -174,6 +176,7 @@ private:
     HFONT                            itemFont_       = nullptr;
     HFONT                            strikeFont_     = nullptr;
     HFONT                            smallFont_      = nullptr;
+    HFONT                            buttonFont_     = nullptr;
 };
 
 } // namespace tasknotes::ui
