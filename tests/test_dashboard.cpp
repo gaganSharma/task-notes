@@ -68,16 +68,24 @@ int RunDashboardTests() {
     // Window rect centering & clamping
     const RECT work{0, 0, 1920, 1040};
     const RECT centered = DashboardWindow::ComputeWindowRect(DashboardBounds{}, work, 96);
-    ExpectTrue((centered.right - centered.left) == 680 && (centered.bottom - centered.top) == 520,
-               "Dashboard_DefaultSize680x520");
+    ExpectTrue((centered.right - centered.left) == 780 && (centered.bottom - centered.top) == 540,
+               "Dashboard_DefaultSize780x540");
     ExpectTrue(centered.left > 500 && centered.top > 200, "Dashboard_CenteredWhenUnset");
 
     // Tasks tab layout & hit-testing
-    const auto tasksLayout = DashboardWindow::ComputeLayout(680, 520, 96, DashboardTab::Tasks, 0);
+    const auto tasksLayout = DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Tasks, 0);
     ExpectTrue(tasksLayout.todoEditRect.right > tasksLayout.todoEditRect.left,
                "Dashboard_DirectTodoInputPresent");
+    ExpectTrue(tasksLayout.tabNotesBtn.top > tasksLayout.tabTasksBtn.bottom,
+               "Dashboard_NotesTabBelowTasksTab");
     ExpectTrue(tasksLayout.tabSettingsBtn.bottom < tasksLayout.exitBtn.top,
                "Dashboard_SettingsPinnedAboveExit");
+
+    const int notesTabCx = (tasksLayout.tabNotesBtn.left + tasksLayout.tabNotesBtn.right) / 2;
+    const int notesTabCy = (tasksLayout.tabNotesBtn.top + tasksLayout.tabNotesBtn.bottom) / 2;
+    ExpectTrue(DashboardWindow::HitTest(notesTabCx, notesTabCy, DashboardTab::Tasks, tasksLayout).action ==
+                   DashboardAction::SelectTabNotes,
+               "Dashboard_HitTestSelectNotesTab");
 
     std::vector<TodoItem> items = {
         {10, L"Review Windows 11 desktop notes", false},
@@ -110,26 +118,36 @@ int RunDashboardTests() {
                "Dashboard_SettingsHitTestThemeAuto");
 
     const auto setBottom =
-        DashboardWindow::ComputeLayout(680, 520, 96, DashboardTab::Settings, 500);
-    const int filtCx = (setBottom.btnFilterAll.left + setBottom.btnFilterAll.right) / 2;
-    const int filtCy = (setBottom.btnFilterAll.top + setBottom.btnFilterAll.bottom) / 2;
-    ExpectTrue(DashboardWindow::HitTest(filtCx, filtCy, DashboardTab::Settings, setBottom).action ==
-                   DashboardAction::WidgetFilterAll,
-               "Dashboard_SettingsScrolledHitTestBottomCard");
+        DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Settings, 1200);
+    const int size12Cx = (setBottom.btnNotesSize12.left + setBottom.btnNotesSize12.right) / 2;
+    const int size12Cy = (setBottom.btnNotesSize12.top + setBottom.btnNotesSize12.bottom) / 2;
+    ExpectTrue(DashboardWindow::HitTest(size12Cx, size12Cy, DashboardTab::Settings, setBottom).action ==
+                   DashboardAction::NotesFontSize12,
+               "Dashboard_SettingsScrolledHitTestNotesSizeCard");
 
-    // Headless 32-bit DIB rendering verification for Tasks & Settings tabs
+    // Headless 32-bit DIB rendering verification for Tasks, Notes & Settings tabs
     DashboardWindow    dash;
     DashboardViewModel vm{};
     vm.todos       = &items;
     vm.systemTheme = SystemTheme::Dark;
     vm.dpiScale    = 96;
 
-    DibSurface tasksSurf(680, 520);
-    ExpectTrue(dash.PaintToDc(tasksSurf.dc, 680, 520, vm), "Dashboard_PaintTasksTabSucceeds");
+    DibSurface tasksSurf(780, 540);
+    ExpectTrue(dash.PaintToDc(tasksSurf.dc, 780, 540, vm), "Dashboard_PaintTasksTabSucceeds");
+
+    std::vector<tasknotes::notes::NotePageMeta> samplePages = {
+        {1, L"Scratchpad", L"Quick note preview", 1700000000, 1700000100, true, 18},
+    };
+    vm.config.dashboardTab = DashboardTab::Notes;
+    vm.totalNotesCount     = samplePages.size();
+    vm.notes.pages         = &samplePages;
+    vm.notes.activePageId  = 1;
+    DibSurface notesSurf(780, 540);
+    ExpectTrue(dash.PaintToDc(notesSurf.dc, 780, 540, vm), "Dashboard_PaintNotesTabSucceeds");
 
     vm.config.dashboardTab = DashboardTab::Settings;
-    DibSurface settingsSurf(680, 520);
-    ExpectTrue(dash.PaintToDc(settingsSurf.dc, 680, 520, vm), "Dashboard_PaintSettingsTabSucceeds");
+    DibSurface settingsSurf(780, 540);
+    ExpectTrue(dash.PaintToDc(settingsSurf.dc, 780, 540, vm), "Dashboard_PaintSettingsTabSucceeds");
     const auto pal = DashboardWindow::GetPaletteForTheme(SystemTheme::Dark);
     ExpectTrue(settingsSurf.PixelAt(4, 4) == pal.sidebarBackground,
                "Dashboard_SidebarColorMatchesPalette");

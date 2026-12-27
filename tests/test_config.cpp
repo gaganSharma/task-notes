@@ -43,6 +43,7 @@ int RunConfigTests() {
     bad.dashboardHeight  = 9999;
     bad.widgetPosX       = -1280;
     bad.widgetPosY       = -40;
+    bad.notesFontSizePt  = 4;
 
     const UserConfiguration clean = ConfigManager::Sanitize(bad);
     ExpectTrue(clean.widgetTheme == WidgetThemeMode::Auto, "Config_SanitizeTheme");
@@ -54,8 +55,19 @@ int RunConfigTests() {
                "Config_SanitizeMinWidth");
     ExpectTrue(clean.dashboardHeight == tasknotes::constants::kMaxDashboardHeight,
                "Config_SanitizeMaxHeight");
+    ExpectTrue(clean.notesFontSizePt == tasknotes::constants::kMinNotesFontPt,
+               "Config_SanitizeMinNotesFontPt");
     ExpectTrue(clean.widgetPosX == -1280 && clean.widgetPosY == -40,
                "Config_PreservesNegativeCoords");
+
+    UserConfiguration notesTabCfg{};
+    notesTabCfg.dashboardTab    = DashboardTab::Notes;
+    notesTabCfg.notesFontSizePt = 40;
+    const auto cleanNotesCfg    = ConfigManager::Sanitize(notesTabCfg);
+    ExpectTrue(cleanNotesCfg.dashboardTab == DashboardTab::Notes,
+               "Config_PreservesNotesTab");
+    ExpectTrue(cleanNotesCfg.notesFontSizePt == tasknotes::constants::kMaxNotesFontPt,
+               "Config_SanitizeMaxNotesFontPt");
 
     // Equals diff detection
     UserConfiguration a{};
@@ -87,11 +99,17 @@ int RunConfigTests() {
     custom.widgetShowCompleted = true;
     custom.widgetPosX          = -900;
     custom.widgetPosY          = 120;
-    custom.dashboardTab        = DashboardTab::Settings;
-    custom.dashboardX          = 240;
-    custom.dashboardY          = 180;
-    custom.dashboardWidth      = 760;
-    custom.dashboardHeight     = 600;
+    custom.dashboardTab          = DashboardTab::Notes;
+    custom.dashboardX            = 240;
+    custom.dashboardY            = 180;
+    custom.dashboardWidth        = 760;
+    custom.dashboardHeight       = 600;
+    custom.activeNotePageId      = 7;
+    custom.notesWordWrap         = false;
+    custom.notesAutoSave         = false;
+    custom.notesMonospace        = true;
+    custom.notesFontSizePt       = 12;
+    custom.notesSidebarCollapsed = true;
 
     ExpectTrue(mgr.Save(custom), "Config_SaveSucceeds");
     const UserConfiguration loaded = mgr.Load();

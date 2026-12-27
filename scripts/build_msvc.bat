@@ -24,9 +24,13 @@ cl /nologo /std:c++17 /O2 /MT /EHsc /W4 ^
     src\main.cpp ^
     src\app\AppController.cpp ^
     src\config\ConfigManager.cpp ^
+    src\notes\NotesStore.cpp ^
     src\todo\TodoStore.cpp ^
     src\ui\DesktopNotesWidget.cpp ^
+    src\ui\NotesEditorControl.cpp ^
+    src\ui\NotesWorkspaceView.cpp ^
     src\ui\DashboardWindow.cpp ^
+    src\ui\ScrollHelper.cpp ^
     "%OUT_DIR%\TaskNotes.res" ^
     /link /SUBSYSTEM:WINDOWS /MANIFEST:NO ^
     dwmapi.lib user32.lib gdi32.lib advapi32.lib shell32.lib

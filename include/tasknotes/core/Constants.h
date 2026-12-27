@@ -36,16 +36,28 @@ inline constexpr wchar_t kRegValDashboardX[]          = L"DashboardX";
 inline constexpr wchar_t kRegValDashboardY[]          = L"DashboardY";
 inline constexpr wchar_t kRegValDashboardWidth[]      = L"DashboardWidth";
 inline constexpr wchar_t kRegValDashboardHeight[]     = L"DashboardHeight";
+inline constexpr wchar_t kRegValActiveNotePageId[]    = L"ActiveNotePageId";
+inline constexpr wchar_t kRegValNotesWordWrap[]       = L"NotesWordWrap";
+inline constexpr wchar_t kRegValNotesAutoSave[]       = L"NotesAutoSave";
+inline constexpr wchar_t kRegValNotesMonospace[]      = L"NotesMonospace";
+inline constexpr wchar_t kRegValNotesFontSizePt[]     = L"NotesFontSizePt";
+inline constexpr wchar_t kRegValNotesSidebarCollapsed[] = L"NotesSidebarCollapsed";
 
 // Base DPI & geometry (at 96 DPI / 100% scale)
 inline constexpr int kBaseDpi                 = 96;
-inline constexpr int kDefaultDashboardWidth   = 680;
-inline constexpr int kDefaultDashboardHeight  = 520;
+inline constexpr int kDefaultDashboardWidth   = 780;
+inline constexpr int kDefaultDashboardHeight  = 540;
 inline constexpr int kMinDashboardWidth       = 500;
 inline constexpr int kMinDashboardHeight      = 420;
 inline constexpr int kMaxDashboardWidth       = 2400;
 inline constexpr int kMaxDashboardHeight      = 1600;
 inline constexpr int kUnsetWindowCoord        = -2147483647 - 1; // INT32_MIN sentinel
+
+// Notepad editor defaults & timers
+inline constexpr uint8_t kMinNotesFontPt       = 8;
+inline constexpr uint8_t kMaxNotesFontPt       = 20;
+inline constexpr uint8_t kDefaultNotesFontPt   = 10;
+inline constexpr UINT    kNotesAutoSaveDelayMs = 1500;
 
 // Desktop Notes Widget presets (at 96 DPI)
 inline constexpr int kNotesCompactW = 260;

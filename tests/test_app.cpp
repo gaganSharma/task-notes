@@ -41,6 +41,9 @@ int RunAppTests() {
     auto r4 = AppController::ReduceTrayCommand(IDM_OPEN_SETTINGS, cfg);
     ExpectTrue(r4.openSettings && !r4.configChanged, "App_OpenSettings");
 
+    auto rNotes = AppController::ReduceTrayCommand(IDM_OPEN_NOTES, cfg);
+    ExpectTrue(rNotes.openNotes && !rNotes.configChanged, "App_OpenNotes");
+
     auto r5 = AppController::ReduceTrayCommand(IDM_EXIT, cfg);
     ExpectTrue(r5.requestExit, "App_ExitCommand");
 

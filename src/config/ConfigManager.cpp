@@ -57,7 +57,8 @@ model::UserConfiguration ConfigManager::Sanitize(const model::UserConfiguration&
     }
 
     if (clean.dashboardTab != model::DashboardTab::Tasks &&
-        clean.dashboardTab != model::DashboardTab::Settings) {
+        clean.dashboardTab != model::DashboardTab::Settings &&
+        clean.dashboardTab != model::DashboardTab::Notes) {
         clean.dashboardTab = model::DashboardTab::Tasks;
     }
 
@@ -67,6 +68,8 @@ model::UserConfiguration ConfigManager::Sanitize(const model::UserConfiguration&
         clean.dashboardWidth, constants::kMinDashboardWidth, constants::kMaxDashboardWidth);
     clean.dashboardHeight = std::clamp(
         clean.dashboardHeight, constants::kMinDashboardHeight, constants::kMaxDashboardHeight);
+    clean.notesFontSizePt = std::clamp<uint8_t>(
+        clean.notesFontSizePt, constants::kMinNotesFontPt, constants::kMaxNotesFontPt);
 
     return clean;
 }
@@ -79,7 +82,11 @@ bool ConfigManager::Equals(const model::UserConfiguration& a,
            a.widgetShowCompleted == b.widgetShowCompleted && a.widgetPosX == b.widgetPosX &&
            a.widgetPosY == b.widgetPosY && a.dashboardTab == b.dashboardTab &&
            a.dashboardX == b.dashboardX && a.dashboardY == b.dashboardY &&
-           a.dashboardWidth == b.dashboardWidth && a.dashboardHeight == b.dashboardHeight;
+           a.dashboardWidth == b.dashboardWidth && a.dashboardHeight == b.dashboardHeight &&
+           a.activeNotePageId == b.activeNotePageId && a.notesWordWrap == b.notesWordWrap &&
+           a.notesAutoSave == b.notesAutoSave && a.notesMonospace == b.notesMonospace &&
+           a.notesFontSizePt == b.notesFontSizePt &&
+           a.notesSidebarCollapsed == b.notesSidebarCollapsed;
 }
 
 model::UserConfiguration ConfigManager::Load() const {
@@ -136,6 +143,25 @@ model::UserConfiguration ConfigManager::Load() const {
     if (ReadDwordValue(guard.key, constants::kRegValDashboardHeight, val)) {
         config.dashboardHeight = static_cast<int>(static_cast<int32_t>(val));
     }
+    if (ReadDwordValue(guard.key, constants::kRegValActiveNotePageId, val)) {
+        config.activeNotePageId = static_cast<uint32_t>(val);
+    }
+    if (ReadDwordValue(guard.key, constants::kRegValNotesWordWrap, val)) {
+        config.notesWordWrap = (val != 0);
+    }
+    if (ReadDwordValue(guard.key, constants::kRegValNotesAutoSave, val)) {
+        config.notesAutoSave = (val != 0);
+    }
+    if (ReadDwordValue(guard.key, constants::kRegValNotesMonospace, val)) {
+        config.notesMonospace = (val != 0);
+    }
+    if (ReadDwordValue(guard.key, constants::kRegValNotesFontSizePt, val)) {
+        config.notesFontSizePt =
+            static_cast<uint8_t>(std::min<DWORD>(val, constants::kMaxNotesFontPt));
+    }
+    if (ReadDwordValue(guard.key, constants::kRegValNotesSidebarCollapsed, val)) {
+        config.notesSidebarCollapsed = (val != 0);
+    }
 
     return Sanitize(config);
 }
@@ -190,6 +216,20 @@ bool ConfigManager::Save(const model::UserConfiguration& config) const {
     ok &= WriteDwordValue(guard.key,
                           constants::kRegValDashboardHeight,
                           static_cast<DWORD>(static_cast<int32_t>(clean.dashboardHeight)));
+    ok &= WriteDwordValue(guard.key,
+                          constants::kRegValActiveNotePageId,
+                          static_cast<DWORD>(clean.activeNotePageId));
+    ok &= WriteDwordValue(
+        guard.key, constants::kRegValNotesWordWrap, clean.notesWordWrap ? 1U : 0U);
+    ok &= WriteDwordValue(
+        guard.key, constants::kRegValNotesAutoSave, clean.notesAutoSave ? 1U : 0U);
+    ok &= WriteDwordValue(
+        guard.key, constants::kRegValNotesMonospace, clean.notesMonospace ? 1U : 0U);
+    ok &= WriteDwordValue(
+        guard.key, constants::kRegValNotesFontSizePt, static_cast<DWORD>(clean.notesFontSizePt));
+    ok &= WriteDwordValue(guard.key,
+                          constants::kRegValNotesSidebarCollapsed,
+                          clean.notesSidebarCollapsed ? 1U : 0U);
 
     return ok;
 }

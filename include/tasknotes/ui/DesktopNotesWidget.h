@@ -2,6 +2,7 @@
 
 #include "tasknotes/model/Types.h"
 #include "tasknotes/todo/TodoStore.h"
+#include "tasknotes/ui/ScrollHelper.h"
 
 #include <cstdint>
 #include <functional>
@@ -64,9 +65,11 @@ struct DesktopNotesViewModel {
     bool                               locked        = true;
     bool                               topmost       = false;
     bool                               showCompleted = false;
-    uint8_t                            opacityPct    = constants::kDefaultOpacityPct;
-    int                                dpiScale      = constants::kBaseDpi;
-    int                                scrollOffset  = 0;
+    uint8_t                            opacityPct        = constants::kDefaultOpacityPct;
+    int                                dpiScale          = constants::kBaseDpi;
+    int                                scrollOffset      = 0;
+    bool                               scrollbarHovered  = false;
+    bool                               scrollbarDragging = false;
     DesktopNotesHitResult              hovered{};
 };
 
@@ -139,22 +142,33 @@ private:
     void DestroyFonts() noexcept;
     void RecalculateLayout();
     void UpdateHover(int x, int y);
-    void ScrollNotes(int deltaNotches);
+    void HandleWheelRaw(int rawWheelDelta);
+    void ScrollByPixelsDirect(int deltaPx);
+    void StartSmoothScrollTimer();
+    void StopSmoothScrollTimer() noexcept;
+    void EndScrollbarDrag() noexcept;
+    bool HandleGesture(LPARAM lParam);
 
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT                 HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    HINSTANCE                        instance_       = nullptr;
-    HWND                             hwnd_           = nullptr;
+    HINSTANCE                        instance_          = nullptr;
+    HWND                             hwnd_              = nullptr;
     ActionCallback                   onAction_{};
     PositionCallback                 onPositionChanged_{};
     DesktopNotesViewModel            viewModel_{};
     DesktopNotesLayout               layout_{};
     std::vector<DesktopNoteRowRects> noteRows_{};
-    int                              totalContentH_  = 0;
-    bool                             visible_        = false;
-    bool                             trackingMouse_  = false;
-    bool                             appliedTopmost_ = false;
+    int                              totalContentH_     = 0;
+    ScrollState                      scroll_{};
+    ScrollbarMetrics                 scrollbar_{};
+    bool                             scrollTimerActive_ = false;
+    DesktopNotesHitResult            pressedHit_{};
+    bool                             panGestureActive_  = false;
+    int                              lastPanY_          = 0;
+    bool                             visible_           = false;
+    bool                             trackingMouse_     = false;
+    bool                             appliedTopmost_    = false;
     int                              fontDpi_        = 0;
     HFONT                            titleFont_      = nullptr;
     HFONT                            itemFont_       = nullptr;

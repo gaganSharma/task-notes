@@ -3,18 +3,21 @@
 #include "tasknotes/config/ConfigManager.h"
 #include "tasknotes/core/Constants.h"
 #include "tasknotes/model/Types.h"
+#include "tasknotes/notes/NotesStore.h"
 #include "tasknotes/todo/TodoStore.h"
 #include "tasknotes/ui/DashboardWindow.h"
 #include "tasknotes/ui/DesktopNotesWidget.h"
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace tasknotes::app {
 
 struct CommandOutcome {
     bool configChanged   = false;
     bool openDashboard   = false;
+    bool openNotes       = false;
     bool openSettings    = false;
     bool resetWidgetPos  = false;
     bool requestExit     = false;
@@ -60,6 +63,11 @@ private:
     void OnDashboardAction(ui::DashboardAction action, uint64_t itemId);
     void OnTodoAdded(const std::wstring& text);
     void OnDashboardBoundsChanged(int x, int y, int width, int height);
+    void OnNotesAction(ui::NotesAction action, uint64_t pageId);
+    void OnNotesSave(uint64_t pageId, const std::wstring& title, const std::wstring& body);
+    void OnNotesSearchChanged(const std::wstring& query);
+    void RebuildFilteredNotes();
+    void EnsureActiveNoteLoaded(bool focusTitle = false);
     void OnTrayCommand(UINT commandId);
     void OnDisplayOrThemeChanged();
     void OnTaskbarCreated();
@@ -86,10 +94,13 @@ private:
     model::UserConfiguration lastSavedConfig_{};
     model::SystemTheme       systemTheme_ = model::SystemTheme::Dark;
 
-    config::ConfigManager  configManager_;
-    todo::TodoStore        todoStore_{};
-    ui::DesktopNotesWidget desktopWidget_{};
-    ui::DashboardWindow    dashboardWindow_{};
+    config::ConfigManager            configManager_;
+    todo::TodoStore                  todoStore_{};
+    notes::NotesStore                notesStore_{};
+    std::wstring                     notesSearchQuery_{};
+    std::vector<notes::NotePageMeta> filteredNotes_{};
+    ui::DesktopNotesWidget           desktopWidget_{};
+    ui::DashboardWindow              dashboardWindow_{};
 };
 
 } // namespace tasknotes::app

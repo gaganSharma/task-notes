@@ -35,9 +35,13 @@ try {
     $coreSources = @(
         "src/app/AppController.cpp",
         "src/config/ConfigManager.cpp",
+        "src/notes/NotesStore.cpp",
         "src/todo/TodoStore.cpp",
         "src/ui/DesktopNotesWidget.cpp",
-        "src/ui/DashboardWindow.cpp"
+        "src/ui/NotesEditorControl.cpp",
+        "src/ui/NotesWorkspaceView.cpp",
+        "src/ui/DashboardWindow.cpp",
+        "src/ui/ScrollHelper.cpp"
     )
 
     $winLibs   = @("-ldwmapi", "-luser32", "-lgdi32", "-ladvapi32", "-lshell32")
@@ -60,7 +64,7 @@ try {
     if ($RunTests) {
         Write-Host "[3/3] Building and running unit tests..."
         $testExe = Join-Path $buildDir "tasknotes_tests.exe"
-        & g++ @commonFlags tests/test_main.cpp tests/test_todo.cpp tests/test_config.cpp tests/test_desktop_notes.cpp tests/test_dashboard.cpp tests/test_app.cpp @coreSources -o $testExe @linkFlags @winLibs
+        & g++ @commonFlags tests/test_main.cpp tests/test_todo.cpp tests/test_notes_store.cpp tests/test_notes_view.cpp tests/test_scroll.cpp tests/test_config.cpp tests/test_desktop_notes.cpp tests/test_dashboard.cpp tests/test_app.cpp @coreSources -o $testExe @linkFlags @winLibs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & $testExe
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

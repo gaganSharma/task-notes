@@ -5,6 +5,9 @@ int RunConfigTests();
 int RunDesktopNotesTests();
 int RunDashboardTests();
 int RunAppTests();
+int RunNotesStoreTests();
+int RunNotesViewTests();
+int RunScrollTests();
 
 int main() {
     int failures = 0;
@@ -13,6 +16,9 @@ int main() {
     failures += RunDesktopNotesTests();
     failures += RunDashboardTests();
     failures += RunAppTests();
+    failures += RunNotesStoreTests();
+    failures += RunNotesViewTests();
+    failures += RunScrollTests();
 
     if (failures == 0) {
         std::cout << "All TaskNotes tests passed.\n";

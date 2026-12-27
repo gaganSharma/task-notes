@@ -116,6 +116,9 @@ CommandOutcome AppController::ReduceTrayCommand(UINT                      comman
         case IDM_OPEN_DASHBOARD:
             out.openDashboard = true;
             break;
+        case IDM_OPEN_NOTES:
+            out.openNotes = true;
+            break;
         case IDM_OPEN_SETTINGS:
             out.openSettings = true;
             break;
@@ -211,6 +214,7 @@ void AppController::ShowTrayContextMenu(int screenX, int screenY) {
     }
 
     AppendMenuW(menu, MF_STRING, IDM_OPEN_DASHBOARD, L"Open Tasks Dashboard");
+    AppendMenuW(menu, MF_STRING, IDM_OPEN_NOTES, L"Open Notes (Notepad)");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Settings...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu,
@@ -260,10 +264,26 @@ ui::DesktopNotesViewModel AppController::BuildDesktopNotesViewModel() const noex
 
 ui::DashboardViewModel AppController::BuildDashboardViewModel() const noexcept {
     ui::DashboardViewModel vm{};
-    vm.todos       = &todoStore_.Items();
-    vm.config      = config_;
-    vm.systemTheme = systemTheme_;
-    vm.dpiScale    = QueryDpiForWindow(dashboardWindow_.GetHwnd());
+    vm.todos           = &todoStore_.Items();
+    vm.totalNotesCount = notesStore_.PageCount();
+    vm.config          = config_;
+    vm.systemTheme     = systemTheme_;
+    vm.dpiScale        = QueryDpiForWindow(dashboardWindow_.GetHwnd());
+
+    const notes::NotePageMeta* activeMeta = notesStore_.FindMeta(config_.activeNotePageId);
+    vm.notes.pages                        = &filteredNotes_;
+    vm.notes.activePageId                 = (activeMeta != nullptr) ? activeMeta->id : 0;
+    vm.notes.activePagePinned             = (activeMeta != nullptr) ? activeMeta->pinned : false;
+    vm.notes.activeUpdatedUtc             = (activeMeta != nullptr) ? activeMeta->updatedUtc : 0;
+    vm.notes.canUndoDelete                = notesStore_.CanUndoDelete();
+    vm.notes.sidebarCollapsed             = config_.notesSidebarCollapsed;
+    vm.notes.wordWrap                     = config_.notesWordWrap;
+    vm.notes.autoSave                     = config_.notesAutoSave;
+    vm.notes.monospace                    = config_.notesMonospace;
+    vm.notes.fontSizePt                   = config_.notesFontSizePt;
+    vm.notes.systemTheme                  = systemTheme_;
+    vm.notes.dpiScale                     = vm.dpiScale;
+    vm.notes.searchQuery                  = notesSearchQuery_;
     return vm;
 }
 
@@ -281,11 +301,164 @@ void AppController::RefreshAllViews() {
 }
 
 void AppController::OpenDashboard(model::DashboardTab tab) {
+    if (config_.dashboardTab == model::DashboardTab::Notes && tab != model::DashboardTab::Notes) {
+        dashboardWindow_.FlushNotesIfDirty();
+    }
     if (config_.dashboardTab != tab) {
         config_.dashboardTab = tab;
         SaveConfigIfDirty();
     }
+    if (tab == model::DashboardTab::Notes) {
+        EnsureActiveNoteLoaded(false);
+    }
     dashboardWindow_.Show(BuildDashboardViewModel(), BuildDashboardBounds());
+}
+
+void AppController::RebuildFilteredNotes() {
+    filteredNotes_ = notesStore_.FilterPages(notesSearchQuery_);
+}
+
+void AppController::EnsureActiveNoteLoaded(bool focusTitle) {
+    uint64_t targetId = config_.activeNotePageId;
+    if (targetId == 0 || notesStore_.FindMeta(targetId) == nullptr) {
+        targetId = notesStore_.Pages().empty() ? 0 : notesStore_.Pages().front().id;
+        if (config_.activeNotePageId != static_cast<uint32_t>(targetId)) {
+            config_.activeNotePageId = static_cast<uint32_t>(targetId);
+            SaveConfigIfDirty();
+        }
+    }
+
+    if (targetId == 0) {
+        dashboardWindow_.ClearNotePage();
+        return;
+    }
+
+    if (dashboardWindow_.LoadedNotePageId() != targetId) {
+        const auto loaded = notesStore_.LoadPage(targetId);
+        if (loaded.has_value()) {
+            dashboardWindow_.LoadNotePage(*loaded, focusTitle);
+        } else {
+            dashboardWindow_.ClearNotePage();
+        }
+    }
+}
+
+void AppController::OnNotesAction(ui::NotesAction action, uint64_t pageId) {
+    switch (action) {
+        case ui::NotesAction::NewPage: {
+            dashboardWindow_.FlushNotesIfDirty();
+            const notes::NotePageMeta meta = notesStore_.CreatePage();
+            if (!notesSearchQuery_.empty()) {
+                notesSearchQuery_.clear();
+                dashboardWindow_.ClearNotesSearch();
+            }
+            config_.activeNotePageId = static_cast<uint32_t>(meta.id);
+            SaveConfigIfDirty();
+            RebuildFilteredNotes();
+            RefreshAllViews();
+            const auto loaded = notesStore_.LoadPage(meta.id);
+            if (loaded.has_value()) {
+                dashboardWindow_.LoadNotePage(*loaded, true);
+            }
+            RefreshAllViews();
+            return;
+        }
+        case ui::NotesAction::SelectPage: {
+            if (pageId == 0 || notesStore_.FindMeta(pageId) == nullptr) {
+                return;
+            }
+            if (dashboardWindow_.LoadedNotePageId() != pageId) {
+                dashboardWindow_.FlushNotesIfDirty();
+            }
+            config_.activeNotePageId = static_cast<uint32_t>(pageId);
+            SaveConfigIfDirty();
+            EnsureActiveNoteLoaded(false);
+            RefreshAllViews();
+            return;
+        }
+        case ui::NotesAction::TogglePinPage: {
+            const uint64_t targetId = (pageId != 0) ? pageId : config_.activeNotePageId;
+            if (targetId == 0) {
+                return;
+            }
+            dashboardWindow_.FlushNotesIfDirty();
+            if (notesStore_.TogglePin(targetId)) {
+                RebuildFilteredNotes();
+                RefreshAllViews();
+            }
+            return;
+        }
+        case ui::NotesAction::DeletePage: {
+            const uint64_t targetId = (pageId != 0) ? pageId : config_.activeNotePageId;
+            if (targetId == 0) {
+                return;
+            }
+            const bool deletingActive = (targetId == config_.activeNotePageId);
+            if (!deletingActive) {
+                dashboardWindow_.FlushNotesIfDirty();
+            } else {
+                dashboardWindow_.ClearNotePage();
+            }
+            if (notesStore_.DeletePage(targetId)) {
+                RebuildFilteredNotes();
+                if (deletingActive) {
+                    const uint64_t nextId = !filteredNotes_.empty()
+                                                ? filteredNotes_.front().id
+                                                : (!notesStore_.Pages().empty()
+                                                       ? notesStore_.Pages().front().id
+                                                       : 0);
+                    config_.activeNotePageId = static_cast<uint32_t>(nextId);
+                    SaveConfigIfDirty();
+                    EnsureActiveNoteLoaded(false);
+                }
+                RefreshAllViews();
+            }
+            return;
+        }
+        case ui::NotesAction::UndoDelete: {
+            dashboardWindow_.FlushNotesIfDirty();
+            const auto restoredId = notesStore_.UndoLastDelete();
+            if (restoredId.has_value()) {
+                config_.activeNotePageId = static_cast<uint32_t>(*restoredId);
+                SaveConfigIfDirty();
+                RebuildFilteredNotes();
+                EnsureActiveNoteLoaded(false);
+                RefreshAllViews();
+            }
+            return;
+        }
+        case ui::NotesAction::SavePage:
+            dashboardWindow_.FlushNotesIfDirty();
+            RefreshAllViews();
+            return;
+        case ui::NotesAction::ToggleSidebar:
+            config_.notesSidebarCollapsed = !config_.notesSidebarCollapsed;
+            SaveConfigIfDirty();
+            RefreshAllViews();
+            return;
+        case ui::NotesAction::ToggleWordWrap:
+            config_.notesWordWrap = !config_.notesWordWrap;
+            SaveConfigIfDirty();
+            RefreshAllViews();
+            return;
+        default:
+            return;
+    }
+}
+
+void AppController::OnNotesSave(uint64_t            pageId,
+                                const std::wstring& title,
+                                const std::wstring& body) {
+    if (notesStore_.SavePage(pageId, title, body)) {
+        RebuildFilteredNotes();
+        RefreshAllViews();
+    }
+}
+
+void AppController::OnNotesSearchChanged(const std::wstring& query) {
+    notesSearchQuery_ = query;
+    RebuildFilteredNotes();
+    RefreshAllViews();
 }
 
 void AppController::OnDesktopNotesAction(ui::DesktopNotesAction action, uint64_t itemId) {
@@ -323,10 +496,17 @@ void AppController::OnDashboardAction(ui::DashboardAction action, uint64_t itemI
     bool changed = false;
     switch (action) {
         case ui::DashboardAction::SelectTabTasks:
+            dashboardWindow_.FlushNotesIfDirty();
             config_.dashboardTab = model::DashboardTab::Tasks;
             changed              = true;
             break;
+        case ui::DashboardAction::SelectTabNotes:
+            config_.dashboardTab = model::DashboardTab::Notes;
+            EnsureActiveNoteLoaded(false);
+            changed = true;
+            break;
         case ui::DashboardAction::SelectTabSettings:
+            dashboardWindow_.FlushNotesIfDirty();
             config_.dashboardTab = model::DashboardTab::Settings;
             changed              = true;
             break;
@@ -422,6 +602,42 @@ void AppController::OnDashboardAction(ui::DashboardAction action, uint64_t itemI
             config_.widgetShowCompleted = true;
             changed                     = true;
             break;
+        case ui::DashboardAction::NotesAutoSaveOn:
+            config_.notesAutoSave = true;
+            changed               = true;
+            break;
+        case ui::DashboardAction::NotesAutoSaveOff:
+            config_.notesAutoSave = false;
+            changed               = true;
+            break;
+        case ui::DashboardAction::NotesWordWrapOn:
+            config_.notesWordWrap = true;
+            changed               = true;
+            break;
+        case ui::DashboardAction::NotesWordWrapOff:
+            config_.notesWordWrap = false;
+            changed               = true;
+            break;
+        case ui::DashboardAction::NotesFontSegoe:
+            config_.notesMonospace = false;
+            changed                = true;
+            break;
+        case ui::DashboardAction::NotesFontMono:
+            config_.notesMonospace = true;
+            changed                = true;
+            break;
+        case ui::DashboardAction::NotesFontSize9:
+            config_.notesFontSizePt = 9;
+            changed                 = true;
+            break;
+        case ui::DashboardAction::NotesFontSize10:
+            config_.notesFontSizePt = 10;
+            changed                 = true;
+            break;
+        case ui::DashboardAction::NotesFontSize12:
+            config_.notesFontSizePt = 12;
+            changed                 = true;
+            break;
         case ui::DashboardAction::Exit:
             RequestGracefulExit();
             return;
@@ -444,6 +660,10 @@ void AppController::OnTrayCommand(UINT commandId) {
     }
     if (out.openDashboard) {
         OpenDashboard(model::DashboardTab::Tasks);
+        return;
+    }
+    if (out.openNotes) {
+        OpenDashboard(model::DashboardTab::Notes);
         return;
     }
     if (out.openSettings) {
@@ -472,6 +692,7 @@ void AppController::RequestGracefulExit() {
         return;
     }
     exiting_ = true;
+    dashboardWindow_.FlushNotesIfDirty();
     SaveConfigIfDirty();
     RemoveTrayIcon();
     desktopWidget_.Shutdown();
@@ -497,6 +718,8 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
     taskbarCreatedMsg_ = RegisterWindowMessageW(constants::kTaskbarCreatedMsg);
 
     todoStore_.Load();
+    notesStore_.Load();
+    RebuildFilteredNotes();
 
     if (!RegisterSentinelClass(instance) || !CreateSentinelWindow(instance)) {
         ReleaseSingleInstanceMutex();
@@ -514,7 +737,12 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
         instance,
         [this](ui::DashboardAction act, uint64_t id) { OnDashboardAction(act, id); },
         [this](const std::wstring& txt) { OnTodoAdded(txt); },
-        [this](int x, int y, int w, int h) { OnDashboardBoundsChanged(x, y, w, h); });
+        [this](int x, int y, int w, int h) { OnDashboardBoundsChanged(x, y, w, h); },
+        [this](ui::NotesAction act, uint64_t pageId) { OnNotesAction(act, pageId); },
+        [this](uint64_t pageId, const std::wstring& title, const std::wstring& body) {
+            OnNotesSave(pageId, title, body);
+        },
+        [this](const std::wstring& q) { OnNotesSearchChanged(q); });
 
     RefreshAllViews();
 
@@ -581,6 +809,7 @@ LRESULT AppController::HandleSentinelMessage(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_ENDSESSION:
             if (wParam != FALSE) {
+                dashboardWindow_.FlushNotesIfDirty();
                 SaveConfigIfDirty();
             }
             return 0;

@@ -1,7 +1,7 @@
 {
   "name": "task-notes",
   "displayName": "TaskNotes",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "description": "Zero-dependency native C++17 Win32 Windows 11-themed permanent Homescreen Tasks & Notes widget with standalone Sidebar Dashboard, live two-way sync, and System Tray control.",
   "author": "Gagan Sharma",
   "copyright": "Copyright (C) 2026 Gagan Sharma",
@@ -30,6 +30,7 @@
     "storage": {
       "registryKey": "HKCU\\Software\\TaskNotes",
       "todoFile": "%LOCALAPPDATA%\\TaskNotes\\todos.tsv",
+      "notesDirectory": "%LOCALAPPDATA%\\TaskNotes\\notes\\",
       "legacyImportFile": "%LOCALAPPDATA%\\NetSpeedTaskbar\\todos.tsv",
       "startupRegistration": "none (user-managed via shell:startup or Task Scheduler)"
     },
@@ -39,21 +40,27 @@
       "Locked (static) vs. Unlocked (draggable) placement with multi-monitor clamping and Reset Position",
       "Windows 11 Auto / Dark / Light themes, configurable opacity (75/85/95/100%), and Compact/Medium/Large sizes",
       "Wrapped multi-line note rows with direct interactive checkboxes and Pending Only / Show Completed filter",
-      "Standalone resizable Sidebar Dashboard (Tasks with always-visible top input + scrollable Settings tab)",
-      "System Tray icon with quick Dashboard, Homescreen Widget, Settings, and Exit controls",
+      "Standalone resizable Sidebar Dashboard (Tasks checklist, multi-page Notepad editor, and scrollable Settings tab)",
+      "Multi-page Text Notepad editor powered by native RichEdit (msftedit.dll) in plain-text mode with multi-level Undo/Redo, debounced auto-save, Ctrl+S manual save, pinning, search, and soft-trash Undo Delete",
+      "Atomic per-page UTF-8 file persistence (%LOCALAPPDATA%\\TaskNotes\\notes\\page_<id>.txt + index.tsv) with orphan recovery",
+      "System Tray icon with quick Tasks Dashboard, Notes (Notepad), Homescreen Widget, Settings, and Exit controls",
       "Automatic one-time task migration from legacy NetSpeedTaskbar v1.6.0 todos.tsv"
     ],
     "modules": [
       "AppController",
       "ConfigManager",
       "TodoStore",
+      "NotesStore",
       "DesktopNotesWidget",
-      "DashboardWindow"
+      "DashboardWindow",
+      "NotesEditorControl",
+      "NotesWorkspaceView",
+      "ScrollHelper"
     ]
   },
   "testing": {
-    "suites": 5,
-    "assertions": 76,
+    "suites": 8,
+    "assertions": 159,
     "runner": "tasknotes_tests.exe"
   },
   "versioning": {

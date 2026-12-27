@@ -14,7 +14,8 @@ enum class SystemTheme : uint32_t {
 
 enum class DashboardTab : uint32_t {
     Tasks    = 0,
-    Settings = 1
+    Settings = 1, // Preserved as 1 for HKCU Registry backwards compatibility
+    Notes    = 2
 };
 
 enum class WidgetThemeMode : uint32_t {
@@ -46,6 +47,13 @@ struct UserConfiguration {
     int          dashboardY      = constants::kUnsetWindowCoord;
     int          dashboardWidth  = constants::kDefaultDashboardWidth;
     int          dashboardHeight = constants::kDefaultDashboardHeight;
+
+    uint32_t activeNotePageId      = 0;
+    bool     notesWordWrap         = true;
+    bool     notesAutoSave         = true;
+    bool     notesMonospace        = false;
+    uint8_t  notesFontSizePt       = constants::kDefaultNotesFontPt;
+    bool     notesSidebarCollapsed = false;
 };
 
 } // namespace tasknotes::model

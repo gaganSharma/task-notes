@@ -163,5 +163,34 @@ int RunDesktopNotesTests() {
     const auto lightPal = DesktopNotesWidget::GetPaletteForTheme(SystemTheme::Light);
     ExpectTrue(lightSurf.PixelAt(2, 2) == lightPal.background, "DesktopNotes_LightBgMatchesPalette");
 
+    // Overflowing task list: cards never overlap the draggable scrollbar hit track, and dragging paints accent thumb
+    std::vector<TodoItem> manyItems;
+    for (uint64_t i = 1; i <= 15; ++i) {
+        manyItems.push_back({i, L"Task item #" + std::to_wstring(i) + L" with wrapped text", false});
+    }
+    const auto manyPtrs = DesktopNotesWidget::FilterItems(manyItems, false);
+    int        manyH    = 0;
+    const auto manyRows = DesktopNotesWidget::ComputeNoteRows(layout.listRect, manyPtrs, 0, 96, &manyH);
+    const auto sbMetrics =
+        ScrollHelper::ComputeMetrics(layout.listRect, manyH, 0, 96, true);
+    ExpectTrue(sbMetrics.visible && !manyRows.empty() &&
+                   manyRows[0].rowRect.right < sbMetrics.trackHitRect.left,
+               "DesktopNotes_CardsDoNotOverlapScrollbarHitZone");
+
+    DesktopNotesViewModel dragVm{};
+    dragVm.items             = &manyItems;
+    dragVm.systemTheme       = SystemTheme::Dark;
+    dragVm.themeMode         = WidgetThemeMode::Dark;
+    dragVm.dpiScale          = 96;
+    dragVm.scrollbarHovered  = true;
+    dragVm.scrollbarDragging = true;
+    DibSurface dragSurf(300, 380);
+    ExpectTrue(widget.PaintToDc(dragSurf.dc, 300, 380, dragVm),
+               "DesktopNotes_PaintDraggingScrollbarSucceeds");
+    const int sbCx = (sbMetrics.thumbDrawRect.left + sbMetrics.thumbDrawRect.right) / 2;
+    const int sbCy = (sbMetrics.thumbDrawRect.top + sbMetrics.thumbDrawRect.bottom) / 2;
+    ExpectTrue(dragSurf.PixelAt(sbCx, sbCy) == darkPal.accent,
+               "DesktopNotes_DraggingThumbUsesAccentColor");
+
     return gNotesFailures;
 }

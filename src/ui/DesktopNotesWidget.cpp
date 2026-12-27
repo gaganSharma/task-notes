@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 namespace tasknotes::ui {
@@ -14,6 +15,10 @@ constexpr DWORD kDwmwaUseImmersiveDarkMode   = 20;
 constexpr DWORD kDwmwaWindowCornerPreference = 33;
 constexpr DWORD kDwmwaBorderColor            = 34;
 constexpr DWORD kDwmwcpRound                 = 2;
+constexpr UINT_PTR kTimerSmoothScroll        = 201;
+
+using GetGestureInfoFn        = BOOL(WINAPI*)(HGESTUREINFO, PGESTUREINFO);
+using CloseGestureInfoHandleFn = BOOL(WINAPI*)(HGESTUREINFO);
 
 int ScaleByDpi(int baseValue, int dpi) noexcept {
     const int effectiveDpi = (dpi > 0) ? dpi : constants::kBaseDpi;
@@ -111,6 +116,9 @@ bool DesktopNotesWidget::Initialize(HINSTANCE        instance,
 }
 
 void DesktopNotesWidget::Shutdown() noexcept {
+    StopSmoothScrollTimer();
+    EndScrollbarDrag();
+    pressedHit_    = {};
     visible_       = false;
     trackingMouse_ = false;
     if (hwnd_ != nullptr && IsWindow(hwnd_)) {
@@ -177,14 +185,19 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
         return;
     }
 
-    const int prevScroll = viewModel_.scrollOffset;
-    const auto prevHover = viewModel_.hovered;
-    viewModel_           = viewModel;
-    viewModel_.scrollOffset = prevScroll;
-    viewModel_.hovered      = prevHover;
+    const int  prevScroll = scroll_.offset;
+    const auto prevHover  = viewModel_.hovered;
+    viewModel_                   = viewModel;
+    viewModel_.scrollOffset      = prevScroll;
+    viewModel_.scrollbarHovered  = scroll_.hovered;
+    viewModel_.scrollbarDragging = scroll_.dragging;
+    viewModel_.hovered           = prevHover;
 
     if (!visible) {
-        visible_ = false;
+        StopSmoothScrollTimer();
+        EndScrollbarDrag();
+        pressedHit_ = {};
+        visible_    = false;
         ShowWindow(hwnd_, SW_HIDE);
         return;
     }
@@ -392,7 +405,7 @@ std::vector<DesktopNoteRowRects> DesktopNotesWidget::ComputeNoteRows(
     }
 
     const int gapY      = ScaleByDpi(6, dpi);
-    const int scrollW   = ScaleByDpi(6, dpi);
+    const int scrollW   = ScrollHelper::TrackHitWidthPx(dpi);
     const int checkSize = ScaleByDpi(16, dpi);
     const int innerPadX = ScaleByDpi(10, dpi);
     const int textGap   = ScaleByDpi(9, dpi);
@@ -506,18 +519,26 @@ void DesktopNotesWidget::RecalculateLayout() {
     if (viewModel_.items != nullptr) {
         const auto visibleItems = FilterItems(*viewModel_.items, viewModel_.showCompleted);
         noteRows_               = ComputeNoteRows(
-            layout_.listRect, visibleItems, viewModel_.scrollOffset, dpi, &totalContentH_);
-        const int listH     = std::max<int>(1, layout_.listRect.bottom - layout_.listRect.top);
-        const int maxScroll = std::max(0, totalContentH_ - listH);
-        if (viewModel_.scrollOffset > maxScroll) {
-            viewModel_.scrollOffset = maxScroll;
+            layout_.listRect, visibleItems, scroll_.offset, dpi, &totalContentH_);
+        const int listH = std::max<int>(1, layout_.listRect.bottom - layout_.listRect.top);
+        ScrollHelper::ClampState(scroll_, listH, totalContentH_);
+        if (viewModel_.scrollOffset != scroll_.offset) {
+            viewModel_.scrollOffset = scroll_.offset;
             noteRows_               = ComputeNoteRows(
-                layout_.listRect, visibleItems, viewModel_.scrollOffset, dpi, &totalContentH_);
+                layout_.listRect, visibleItems, scroll_.offset, dpi, &totalContentH_);
         }
     } else {
         noteRows_.clear();
         totalContentH_ = 0;
+        ScrollHelper::ClampState(scroll_, 0, 0);
+        viewModel_.scrollOffset = 0;
     }
+
+    const bool expanded = scroll_.hovered || scroll_.dragging;
+    scrollbar_ = ScrollHelper::ComputeMetrics(
+        layout_.listRect, totalContentH_, scroll_.offset, dpi, expanded);
+    viewModel_.scrollbarHovered  = scroll_.hovered;
+    viewModel_.scrollbarDragging = scroll_.dragging;
 }
 
 bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
@@ -675,21 +696,17 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
                       DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
 
-        // Slim Windows 11 scrollbar indicator when overflowing
-        const int listH = layout.listRect.bottom - layout.listRect.top;
-        if (totalH > listH && listH > 16) {
-            const int barW      = ScaleByDpi(3, dpi);
-            const int barX      = layout.listRect.right - barW;
-            const int maxScroll = totalH - listH;
-            const int clamped   = std::clamp(viewModel.scrollOffset, 0, maxScroll);
-            const int thumbH    = std::max(ScaleByDpi(24, dpi), (listH * listH) / totalH);
-            const int thumbY    = layout.listRect.top +
-                                  ((listH - thumbH) * clamped) / std::max(1, maxScroll);
-            RECT thumbRc{barX, thumbY, barX + barW, thumbY + thumbH};
-            HBRUSH thumbBr = CreateSolidBrush(pal.scrollThumb);
-            FillRect(memDc, &thumbRc, thumbBr);
-            DeleteObject(thumbBr);
-        }
+        // Interactive Windows 11 Fluent expanding scrollbar
+        const bool sbExpanded = viewModel.scrollbarHovered || viewModel.scrollbarDragging;
+        const ScrollbarMetrics sbMetrics = ScrollHelper::ComputeMetrics(
+            layout.listRect, totalH, viewModel.scrollOffset, dpi, sbExpanded);
+        ScrollHelper::PaintScrollbar(memDc,
+                                     sbMetrics,
+                                     pal.scrollTrack,
+                                     pal.scrollThumb,
+                                     pal.accent,
+                                     sbExpanded,
+                                     viewModel.scrollbarDragging);
     }
 
     RestoreDC(memDc, savedDc);
@@ -704,28 +721,136 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
 }
 
 void DesktopNotesWidget::UpdateHover(int x, int y) {
-    const DesktopNotesHitResult next = HitTest(x, y, layout_, noteRows_);
-    if (next.action != viewModel_.hovered.action || next.itemId != viewModel_.hovered.itemId) {
-        viewModel_.hovered = next;
+    const bool nextSbHover =
+        scroll_.dragging || (ScrollHelper::HitTest(x, y, scrollbar_) != ScrollbarHit::None);
+    const DesktopNotesHitResult next =
+        nextSbHover ? DesktopNotesHitResult{} : HitTest(x, y, layout_, noteRows_);
+
+    if (next.action != viewModel_.hovered.action || next.itemId != viewModel_.hovered.itemId ||
+        nextSbHover != scroll_.hovered) {
+        viewModel_.hovered          = next;
+        scroll_.hovered             = nextSbHover;
+        viewModel_.scrollbarHovered = nextSbHover;
+        const int dpi               = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
+        scrollbar_                  = ScrollHelper::ComputeMetrics(
+            layout_.listRect, totalContentH_, scroll_.offset, dpi, scroll_.hovered || scroll_.dragging);
         if (hwnd_ != nullptr && IsWindow(hwnd_)) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
     }
 }
 
-void DesktopNotesWidget::ScrollNotes(int deltaNotches) {
-    const int dpi       = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
-    const int step      = ScaleByDpi(32, dpi);
-    const int listH     = std::max<int>(1, layout_.listRect.bottom - layout_.listRect.top);
-    const int maxScroll = std::max(0, totalContentH_ - listH);
-    const int next      = std::clamp(viewModel_.scrollOffset - deltaNotches * step, 0, maxScroll);
-    if (next != viewModel_.scrollOffset) {
-        viewModel_.scrollOffset = next;
+void DesktopNotesWidget::StartSmoothScrollTimer() {
+    if (!scrollTimerActive_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+        if (SetTimer(hwnd_, kTimerSmoothScroll, ScrollHelper::kSmoothScrollIntervalMs, nullptr) != 0) {
+            scrollTimerActive_ = true;
+        }
+    }
+}
+
+void DesktopNotesWidget::StopSmoothScrollTimer() noexcept {
+    if (scrollTimerActive_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+        KillTimer(hwnd_, kTimerSmoothScroll);
+    }
+    scrollTimerActive_ = false;
+}
+
+void DesktopNotesWidget::EndScrollbarDrag() noexcept {
+    if (!scroll_.dragging) {
+        return;
+    }
+    ScrollHelper::EndDrag(scroll_);
+    viewModel_.scrollbarDragging = false;
+    if (hwnd_ != nullptr && GetCapture() == hwnd_) {
+        ReleaseCapture();
+    }
+    if (hwnd_ != nullptr && IsWindow(hwnd_)) {
+        const int dpi = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
+        scrollbar_    = ScrollHelper::ComputeMetrics(
+            layout_.listRect, totalContentH_, scroll_.offset, dpi, scroll_.hovered);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void DesktopNotesWidget::HandleWheelRaw(int rawWheelDelta) {
+    if (scroll_.dragging || rawWheelDelta == 0) {
+        return;
+    }
+    const int dpi   = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
+    const int listH = std::max<int>(1, layout_.listRect.bottom - layout_.listRect.top);
+    const ScrollWheelResult res =
+        ScrollHelper::ApplyWheelDelta(scroll_, rawWheelDelta, listH, totalContentH_, dpi);
+
+    if (res.needAnimation) {
+        StartSmoothScrollTimer();
+    } else if (std::abs(rawWheelDelta) < WHEEL_DELTA) {
+        StopSmoothScrollTimer();
+    }
+
+    if (res.changed) {
+        viewModel_.scrollOffset = scroll_.offset;
         RecalculateLayout();
         if (hwnd_ != nullptr && IsWindow(hwnd_)) {
             InvalidateRect(hwnd_, nullptr, FALSE);
+            UpdateWindow(hwnd_);
         }
     }
+}
+
+void DesktopNotesWidget::ScrollByPixelsDirect(int deltaPx) {
+    StopSmoothScrollTimer();
+    const int listH = std::max<int>(1, layout_.listRect.bottom - layout_.listRect.top);
+    if (ScrollHelper::ScrollByPixels(scroll_, deltaPx, listH, totalContentH_)) {
+        viewModel_.scrollOffset = scroll_.offset;
+        RecalculateLayout();
+        if (hwnd_ != nullptr && IsWindow(hwnd_)) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            UpdateWindow(hwnd_);
+        }
+    }
+}
+
+bool DesktopNotesWidget::HandleGesture(LPARAM lParam) {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 == nullptr) {
+        return false;
+    }
+    auto getInfo = reinterpret_cast<GetGestureInfoFn>(
+        reinterpret_cast<void*>(GetProcAddress(user32, "GetGestureInfo")));
+    auto closeInfo = reinterpret_cast<CloseGestureInfoHandleFn>(
+        reinterpret_cast<void*>(GetProcAddress(user32, "CloseGestureInfoHandle")));
+    if (getInfo == nullptr || closeInfo == nullptr) {
+        return false;
+    }
+
+    GESTUREINFO gi{};
+    gi.cbSize = sizeof(GESTUREINFO);
+    auto hgi  = reinterpret_cast<HGESTUREINFO>(lParam);
+    if (!getInfo(hgi, &gi)) {
+        return false;
+    }
+
+    bool handled = false;
+    if (gi.dwID == GID_PAN) {
+        const int y = gi.ptsLocation.y;
+        if ((gi.dwFlags & GF_BEGIN) != 0) {
+            panGestureActive_ = true;
+            lastPanY_         = y;
+        } else if (panGestureActive_) {
+            const int dy = y - lastPanY_;
+            lastPanY_    = y;
+            if (dy != 0) {
+                ScrollByPixelsDirect(-dy);
+            }
+        }
+        if ((gi.dwFlags & GF_END) != 0) {
+            panGestureActive_ = false;
+        }
+        handled = true;
+    }
+
+    closeInfo(hgi);
+    return handled;
 }
 
 LRESULT CALLBACK DesktopNotesWidget::StaticWndProc(HWND   hwnd,
@@ -755,6 +880,14 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
 
+        case WM_NCHITTEST:
+            return HTCLIENT;
+
+        case WM_SIZE:
+            RecalculateLayout();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+
         case WM_WINDOWPOSCHANGING: {
             if (!appliedTopmost_) {
                 auto* wp = reinterpret_cast<WINDOWPOS*>(lParam);
@@ -775,7 +908,45 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
             return 0;
         }
 
+        case WM_TIMER: {
+            if (wParam == kTimerSmoothScroll) {
+                const int listH     = std::max<int>(1, layout_.listRect.bottom - layout_.listRect.top);
+                bool      changed   = false;
+                const bool keepGoing =
+                    ScrollHelper::StepAnimation(scroll_, listH, totalContentH_, &changed);
+                if (!keepGoing) {
+                    StopSmoothScrollTimer();
+                }
+                if (changed) {
+                    viewModel_.scrollOffset = scroll_.offset;
+                    RecalculateLayout();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    UpdateWindow(hwnd);
+                }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
         case WM_MOUSEMOVE: {
+            const int x = static_cast<short>(LOWORD(lParam));
+            const int y = static_cast<short>(HIWORD(lParam));
+
+            if (scroll_.dragging) {
+                if ((wParam & MK_LBUTTON) == 0) {
+                    EndScrollbarDrag();
+                    UpdateHover(x, y);
+                    return 0;
+                }
+                if (ScrollHelper::UpdateDrag(scroll_, y, scrollbar_)) {
+                    viewModel_.scrollOffset = scroll_.offset;
+                    RecalculateLayout();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    UpdateWindow(hwnd);
+                }
+                return 0;
+            }
+
             if (!trackingMouse_) {
                 TRACKMOUSEEVENT tme{};
                 tme.cbSize    = sizeof(tme);
@@ -784,30 +955,63 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
                 TrackMouseEvent(&tme);
                 trackingMouse_ = true;
             }
-            const int x = static_cast<short>(LOWORD(lParam));
-            const int y = static_cast<short>(HIWORD(lParam));
             UpdateHover(x, y);
             return 0;
         }
 
         case WM_MOUSELEAVE:
             trackingMouse_ = false;
-            UpdateHover(-1, -1);
+            if (!scroll_.dragging) {
+                UpdateHover(-1, -1);
+            }
             return 0;
 
-        case WM_MOUSEWHEEL: {
-            const int delta = GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA;
-            if (delta != 0) {
-                ScrollNotes(delta);
+        case WM_MOUSEWHEEL:
+            HandleWheelRaw(GET_WHEEL_DELTA_WPARAM(wParam));
+            return 0;
+
+        case WM_VSCROLL: {
+            const int dpi   = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
+            const int listH = std::max<int>(1, layout_.listRect.bottom - layout_.listRect.top);
+            const int line  = ScaleByDpi(28, dpi);
+            const int page  = std::max(line, (listH * 85) / 100);
+            switch (LOWORD(wParam)) {
+                case SB_LINEUP:     ScrollByPixelsDirect(-line); break;
+                case SB_LINEDOWN:   ScrollByPixelsDirect(line); break;
+                case SB_PAGEUP:     ScrollByPixelsDirect(-page); break;
+                case SB_PAGEDOWN:   ScrollByPixelsDirect(page); break;
+                case SB_TOP:        ScrollByPixelsDirect(-totalContentH_); break;
+                case SB_BOTTOM:     ScrollByPixelsDirect(totalContentH_); break;
+                default:            break;
             }
             return 0;
         }
 
-        case WM_LBUTTONDOWN: {
-            const int                   x   = static_cast<short>(LOWORD(lParam));
-            const int                   y   = static_cast<short>(HIWORD(lParam));
-            const DesktopNotesHitResult hit = HitTest(x, y, layout_, noteRows_);
+        case WM_GESTURE:
+            if (HandleGesture(lParam)) {
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
 
+        case WM_LBUTTONDOWN: {
+            const int x = static_cast<short>(LOWORD(lParam));
+            const int y = static_cast<short>(HIWORD(lParam));
+
+            // 1. Scrollbar thumb drag or click-to-jump-and-drag takes top priority.
+            if (ScrollHelper::BeginDrag(scroll_, x, y, scrollbar_)) {
+                StopSmoothScrollTimer();
+                pressedHit_                  = {};
+                viewModel_.scrollOffset      = scroll_.offset;
+                viewModel_.scrollbarHovered  = true;
+                viewModel_.scrollbarDragging = true;
+                SetCapture(hwnd);
+                RecalculateLayout();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
+                return 0;
+            }
+
+            const DesktopNotesHitResult hit = HitTest(x, y, layout_, noteRows_);
             if (!viewModel_.locked && hit.action == DesktopNotesAction::None) {
                 POINT pt{};
                 GetCursorPos(&pt);
@@ -818,11 +1022,36 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
                 }
             }
 
-            if (hit.action != DesktopNotesAction::None && onAction_) {
-                onAction_(hit.action, hit.itemId);
+            pressedHit_ = hit;
+            return 0;
+        }
+
+        case WM_LBUTTONUP: {
+            const int x = static_cast<short>(LOWORD(lParam));
+            const int y = static_cast<short>(HIWORD(lParam));
+
+            if (scroll_.dragging) {
+                EndScrollbarDrag();
+                UpdateHover(x, y);
+                return 0;
+            }
+
+            const DesktopNotesHitResult pressed = pressedHit_;
+            pressedHit_                         = {};
+            if (pressed.action != DesktopNotesAction::None) {
+                const DesktopNotesHitResult hit = HitTest(x, y, layout_, noteRows_);
+                if (hit.action == pressed.action && hit.itemId == pressed.itemId && onAction_) {
+                    onAction_(hit.action, hit.itemId);
+                }
             }
             return 0;
         }
+
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            EndScrollbarDrag();
+            pressedHit_ = {};
+            return 0;
 
         case WM_EXITSIZEMOVE: {
             if (!viewModel_.locked && onPositionChanged_) {

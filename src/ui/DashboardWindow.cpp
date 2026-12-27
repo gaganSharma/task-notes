@@ -4,17 +4,19 @@
 #include "resource.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 
 namespace tasknotes::ui {
 
 namespace {
 
-constexpr int   kBaseSidebarWidth = 176;
-constexpr int   kBaseTodoRowH     = 36;
-constexpr int   kMaxTodoChars     = 1024;
-constexpr UINT  kMsgCommitTodo    = WM_APP + 10;
-constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+constexpr int      kBaseSidebarWidth         = 176;
+constexpr int      kBaseTodoRowH             = 36;
+constexpr int      kMaxTodoChars             = 1024;
+constexpr UINT     kMsgCommitTodo            = WM_APP + 10;
+constexpr UINT_PTR kTimerSmoothScroll        = 202;
+constexpr DWORD    kDwmwaUseImmersiveDarkMode = 20;
 
 int ScaleByDpi(int baseValue, int dpi) noexcept {
     const int effectiveDpi = (dpi > 0) ? dpi : constants::kBaseDpi;
@@ -64,10 +66,13 @@ DashboardWindow::~DashboardWindow() {
     Shutdown();
 }
 
-bool DashboardWindow::Initialize(HINSTANCE             instance,
-                                 ActionCallback        onAction,
-                                 TodoAddCallback       onTodoAdd,
-                                 BoundsChangedCallback onBoundsChanged) {
+bool DashboardWindow::Initialize(HINSTANCE                          instance,
+                                 ActionCallback                     onAction,
+                                 TodoAddCallback                    onTodoAdd,
+                                 BoundsChangedCallback              onBoundsChanged,
+                                 NotesWorkspaceView::ActionCallback onNotesAction,
+                                 NotesWorkspaceView::SaveCallback   onNotesSave,
+                                 NotesWorkspaceView::SearchCallback onNotesSearch) {
     instance_        = instance;
     onAction_        = std::move(onAction);
     onTodoAdd_       = std::move(onTodoAdd);
@@ -102,7 +107,7 @@ bool DashboardWindow::Initialize(HINSTANCE             instance,
 
     hwnd_ = CreateWindowExW(WS_EX_APPWINDOW,
                             constants::kDashboardClassName,
-                            L"TaskNotes \x2014 Tasks & Settings",
+                            L"TaskNotes \x2014 Tasks, Notes & Settings",
                             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                             0,
                             0,
@@ -143,12 +148,22 @@ bool DashboardWindow::Initialize(HINSTANCE             instance,
                               GWLP_WNDPROC,
                               reinterpret_cast<LONG_PTR>(&DashboardWindow::EditSubclassProc)));
     }
+
+    notesView_.Initialize(hwnd_,
+                          instance,
+                          std::move(onNotesAction),
+                          std::move(onNotesSave),
+                          std::move(onNotesSearch));
     return true;
 }
 
 void DashboardWindow::Shutdown() noexcept {
+    StopSmoothScrollTimer();
+    EndActiveScrollbarDrag();
     visible_       = false;
     trackingMouse_ = false;
+    notesView_.FlushIfDirty();
+    notesView_.Shutdown();
     if (editHwnd_ != nullptr && IsWindow(editHwnd_) && origEditProc_ != nullptr) {
         SetWindowLongPtrW(editHwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origEditProc_));
         origEditProc_ = nullptr;
@@ -170,6 +185,8 @@ bool DashboardWindow::Show(const DashboardViewModel& viewModel,
 
     viewModel_                = viewModel;
     viewModel_.hovered        = {};
+    todoScrollState_          = {};
+    settingsScrollState_      = {};
     viewModel_.todoScroll     = 0;
     viewModel_.settingsScroll = 0;
 
@@ -210,12 +227,17 @@ bool DashboardWindow::Show(const DashboardViewModel& viewModel,
     SetForegroundWindow(hwnd_);
     if (viewModel_.config.dashboardTab == model::DashboardTab::Tasks && editHwnd_ != nullptr) {
         SetFocus(editHwnd_);
+    } else if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
+        notesView_.FocusBody();
     }
     InvalidateRect(hwnd_, nullptr, FALSE);
     return true;
 }
 
 void DashboardWindow::Hide() noexcept {
+    StopSmoothScrollTimer();
+    EndActiveScrollbarDrag();
+    notesView_.FlushIfDirty();
     if (visible_) {
         NotifyWindowBounds();
     }
@@ -226,23 +248,50 @@ void DashboardWindow::Hide() noexcept {
         ShowWindow(editHwnd_, SW_HIDE);
         editVisible_ = false;
     }
+    notesView_.UpdateView(viewModel_.notes, layout_.notesBounds, false);
     if (hwnd_ != nullptr && IsWindow(hwnd_)) {
         ShowWindow(hwnd_, SW_HIDE);
     }
 }
 
+void DashboardWindow::LoadNotePage(const notes::NotePage& page, bool focusTitle) {
+    notesView_.LoadPageContent(page, focusTitle);
+}
+
+void DashboardWindow::ClearNotePage() {
+    notesView_.ClearEditorContent();
+}
+
+bool DashboardWindow::FlushNotesIfDirty() {
+    return notesView_.FlushIfDirty();
+}
+
+uint64_t DashboardWindow::LoadedNotePageId() const noexcept {
+    return notesView_.LoadedPageId();
+}
+
+void DashboardWindow::ClearNotesSearch() {
+    notesView_.ClearSearchInput();
+}
+
 void DashboardWindow::UpdateState(const DashboardViewModel& viewModel) {
-    const auto prevHover          = viewModel_.hovered;
-    const auto prevTheme          = viewModel_.systemTheme;
-    const int  prevDpi            = viewModel_.dpiScale;
-    const auto prevTab            = viewModel_.config.dashboardTab;
-    const int  prevTodoScroll     = viewModel_.todoScroll;
-    const int  prevSettingsScroll = viewModel_.settingsScroll;
+    const auto prevHover = viewModel_.hovered;
+    const auto prevTheme = viewModel_.systemTheme;
+    const int  prevDpi   = viewModel_.dpiScale;
+    const auto prevTab   = viewModel_.config.dashboardTab;
+
+    const bool tabChanged = (viewModel.config.dashboardTab != prevTab);
+    if (tabChanged) {
+        StopSmoothScrollTimer();
+        EndActiveScrollbarDrag();
+        todoScrollState_     = {};
+        settingsScrollState_ = {};
+    }
 
     viewModel_                = viewModel;
     viewModel_.hovered        = prevHover;
-    viewModel_.todoScroll     = (viewModel_.config.dashboardTab == prevTab) ? prevTodoScroll : 0;
-    viewModel_.settingsScroll = (viewModel_.config.dashboardTab == prevTab) ? prevSettingsScroll : 0;
+    viewModel_.todoScroll     = todoScrollState_.offset;
+    viewModel_.settingsScroll = settingsScrollState_.offset;
 
     if (!visible_ || hwnd_ == nullptr || !IsWindow(hwnd_)) {
         return;
@@ -365,7 +414,7 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
     const int settingsTop = std::max(pad, exitTop - sGap - footBtnH);
     layout.tabSettingsBtn = {sLeft, settingsTop, sRight, settingsTop + footBtnH};
 
-    // Top sidebar branding & Tasks tab + Clear Done button
+    // Top sidebar branding & primary navigation (Tasks, Notes) + contextual Clear Done button
     int sy = pad;
     const int brandH        = ScaleByDpi(24, dpi);
     layout.sidebarTitleRect = {sLeft, sy, sRight, sy + brandH};
@@ -373,6 +422,9 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
 
     const int navBtnH  = ScaleByDpi(30, dpi);
     layout.tabTasksBtn = {sLeft, sy, sRight, sy + navBtnH};
+    sy += navBtnH + sGap;
+
+    layout.tabNotesBtn = {sLeft, sy, sRight, sy + navBtnH};
     sy += navBtnH + ScaleByDpi(12, dpi);
 
     if (activeTab == model::DashboardTab::Tasks && sy + footBtnH <= settingsTop - sGap) {
@@ -389,6 +441,7 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
     cy += hdrH + cGap;
 
     const int contentBottom = std::max(cy + ScaleByDpi(60, dpi), height - cPad);
+    layout.notesBounds      = {cLeft, cPad, cRight, contentBottom};
 
     // Tasks tab layout: direct top input + full-height checklist
     {
@@ -408,9 +461,9 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
         layout.todoListRect = {cLeft, ty, cRight, std::max(ty + ScaleByDpi(40, dpi), contentBottom)};
     }
 
-    // Scrollable Settings tab layout: all 7 Desktop Tasks Widget customization cards
+    // Scrollable Settings tab layout: all 11 Widget + Notepad customization cards
     if (activeTab == model::DashboardTab::Settings) {
-        const int scrollBarSpace = ScaleByDpi(10, dpi);
+        const int scrollBarSpace = ScrollHelper::TrackHitWidthPx(dpi) + ScaleByDpi(4, dpi);
         layout.settingsViewport  = {cLeft, cy, cRight, contentBottom};
 
         const int cardLeft  = cLeft;
@@ -425,7 +478,7 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
         const int inR       = cardRight - cardPad;
         const int inW       = std::max(80, inR - inL);
 
-        const int totalH = 7 * cardH + 6 * cardGap;
+        const int totalH = 11 * cardH + 10 * cardGap;
         layout.settingsTotalHeight = totalH;
 
         const int viewH     = std::max<int>(1, layout.settingsViewport.bottom - layout.settingsViewport.top);
@@ -497,6 +550,39 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
         by                      = layout.lblFilter.bottom + btnGap;
         layout.btnFilterPending = {inL, by, inL + halfW, by + btnH};
         layout.btnFilterAll     = {inL + halfW + btnGap, by, inR, by + btnH};
+        sty += cardH + cardGap;
+
+        // 8. Notepad Auto-Save (On 1.5s | Manual Only)
+        layout.cardNotesAutoSave   = {cardLeft, sty, cardRight, sty + cardH};
+        layout.lblNotesAutoSave    = {inL, sty + cardPad, inR, sty + cardPad + lblH};
+        by                         = layout.lblNotesAutoSave.bottom + btnGap;
+        layout.btnNotesAutoSaveOn  = {inL, by, inL + halfW, by + btnH};
+        layout.btnNotesAutoSaveOff = {inL + halfW + btnGap, by, inR, by + btnH};
+        sty += cardH + cardGap;
+
+        // 9. Notepad Word Wrap (Wrap Lines | No Wrap)
+        layout.cardNotesWrap   = {cardLeft, sty, cardRight, sty + cardH};
+        layout.lblNotesWrap    = {inL, sty + cardPad, inR, sty + cardPad + lblH};
+        by                     = layout.lblNotesWrap.bottom + btnGap;
+        layout.btnNotesWrapOn  = {inL, by, inL + halfW, by + btnH};
+        layout.btnNotesWrapOff = {inL + halfW + btnGap, by, inR, by + btnH};
+        sty += cardH + cardGap;
+
+        // 10. Notepad Editor Font (Segoe UI | Monospace)
+        layout.cardNotesFont     = {cardLeft, sty, cardRight, sty + cardH};
+        layout.lblNotesFont      = {inL, sty + cardPad, inR, sty + cardPad + lblH};
+        by                       = layout.lblNotesFont.bottom + btnGap;
+        layout.btnNotesFontSegoe = {inL, by, inL + halfW, by + btnH};
+        layout.btnNotesFontMono  = {inL + halfW + btnGap, by, inR, by + btnH};
+        sty += cardH + cardGap;
+
+        // 11. Notepad Font Size (9pt | 10pt | 12pt)
+        layout.cardNotesSize  = {cardLeft, sty, cardRight, sty + cardH};
+        layout.lblNotesSize   = {inL, sty + cardPad, inR, sty + cardPad + lblH};
+        by                    = layout.lblNotesSize.bottom + btnGap;
+        layout.btnNotesSize9  = {inL, by, inL + thirdW, by + btnH};
+        layout.btnNotesSize10 = {inL + thirdW + btnGap, by, inL + 2 * thirdW + btnGap, by + btnH};
+        layout.btnNotesSize12 = {inL + 2 * thirdW + 2 * btnGap, by, inR, by + btnH};
     }
 
     return layout;
@@ -518,7 +604,7 @@ std::vector<DashboardTodoRowRects> DashboardWindow::ComputeTodoRows(
     const int rowH      = ScaleByDpi(kBaseTodoRowH, dpi);
     const int checkSize = ScaleByDpi(16, dpi);
     const int delSize   = ScaleByDpi(20, dpi);
-    const int scrollW   = ScaleByDpi(6, dpi);
+    const int scrollW   = ScrollHelper::TrackHitWidthPx(dpi) + ScaleByDpi(2, dpi);
 
     const int maxScroll =
         std::max(0, static_cast<int>(items.size()) * rowH - std::max(1, listH - 2 * padY));
@@ -564,8 +650,13 @@ DashboardHitResult DashboardWindow::HitTest(int                                 
                                             const DashboardLayout&                    layout,
                                             const std::vector<DashboardTodoRowRects>& todoRows) noexcept {
     if (PointInRect(x, y, layout.tabTasksBtn)) return {DashboardAction::SelectTabTasks, 0};
+    if (PointInRect(x, y, layout.tabNotesBtn)) return {DashboardAction::SelectTabNotes, 0};
     if (PointInRect(x, y, layout.tabSettingsBtn)) return {DashboardAction::SelectTabSettings, 0};
     if (PointInRect(x, y, layout.exitBtn)) return {DashboardAction::Exit, 0};
+
+    if (activeTab == model::DashboardTab::Notes) {
+        return {};
+    }
 
     if (activeTab == model::DashboardTab::Tasks) {
         if (PointInRect(x, y, layout.todoClearBtn)) return {DashboardAction::TodoClearCompleted, 0};
@@ -606,6 +697,15 @@ DashboardHitResult DashboardWindow::HitTest(int                                 
     if (PointInRect(x, y, layout.btnSizeLarge)) return {DashboardAction::WidgetSizeLarge, 0};
     if (PointInRect(x, y, layout.btnFilterPending)) return {DashboardAction::WidgetFilterPending, 0};
     if (PointInRect(x, y, layout.btnFilterAll)) return {DashboardAction::WidgetFilterAll, 0};
+    if (PointInRect(x, y, layout.btnNotesAutoSaveOn)) return {DashboardAction::NotesAutoSaveOn, 0};
+    if (PointInRect(x, y, layout.btnNotesAutoSaveOff)) return {DashboardAction::NotesAutoSaveOff, 0};
+    if (PointInRect(x, y, layout.btnNotesWrapOn)) return {DashboardAction::NotesWordWrapOn, 0};
+    if (PointInRect(x, y, layout.btnNotesWrapOff)) return {DashboardAction::NotesWordWrapOff, 0};
+    if (PointInRect(x, y, layout.btnNotesFontSegoe)) return {DashboardAction::NotesFontSegoe, 0};
+    if (PointInRect(x, y, layout.btnNotesFontMono)) return {DashboardAction::NotesFontMono, 0};
+    if (PointInRect(x, y, layout.btnNotesSize9)) return {DashboardAction::NotesFontSize9, 0};
+    if (PointInRect(x, y, layout.btnNotesSize10)) return {DashboardAction::NotesFontSize10, 0};
+    if (PointInRect(x, y, layout.btnNotesSize12)) return {DashboardAction::NotesFontSize12, 0};
 
     return {};
 }
@@ -665,6 +765,23 @@ void DashboardWindow::ApplyDwmAppearance(model::SystemTheme theme) const {
     DwmSetWindowAttribute(hwnd_, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark));
 }
 
+int DashboardWindow::ComputeTodoTotalHeight(int dpi) const noexcept {
+    if (viewModel_.todos == nullptr || viewModel_.todos->empty()) {
+        return 0;
+    }
+    const int rowH = ScaleByDpi(kBaseTodoRowH, dpi);
+    const int padY = ScaleByDpi(4, dpi);
+    return static_cast<int>(viewModel_.todos->size()) * rowH + 2 * padY;
+}
+
+RECT DashboardWindow::ComputeTodoScrollViewport(int dpi) const noexcept {
+    const int pad = ScaleByDpi(4, dpi);
+    return RECT{layout_.todoListRect.left + 2,
+                layout_.todoListRect.top + pad,
+                layout_.todoListRect.right - ScaleByDpi(2, dpi),
+                std::max<int>(layout_.todoListRect.top + pad + 1, layout_.todoListRect.bottom - pad)};
+}
+
 void DashboardWindow::RecalculateLayout() {
     if (hwnd_ == nullptr || !IsWindow(hwnd_)) {
         return;
@@ -674,50 +791,87 @@ void DashboardWindow::RecalculateLayout() {
         return;
     }
     const int dpi = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
-    layout_       = ComputeLayout(rc.right - rc.left,
-                                  rc.bottom - rc.top,
-                                  dpi,
-                                  viewModel_.config.dashboardTab,
-                                  viewModel_.settingsScroll);
+
+    layout_ = ComputeLayout(rc.right - rc.left,
+                            rc.bottom - rc.top,
+                            dpi,
+                            viewModel_.config.dashboardTab,
+                            settingsScrollState_.offset);
+
+    if (viewModel_.config.dashboardTab == model::DashboardTab::Settings) {
+        const int viewH = std::max<int>(1, layout_.settingsViewport.bottom - layout_.settingsViewport.top);
+        ScrollHelper::ClampState(settingsScrollState_, viewH, layout_.settingsTotalHeight);
+        if (viewModel_.settingsScroll != settingsScrollState_.offset) {
+            viewModel_.settingsScroll = settingsScrollState_.offset;
+            layout_                   = ComputeLayout(rc.right - rc.left,
+                                                      rc.bottom - rc.top,
+                                                      dpi,
+                                                      viewModel_.config.dashboardTab,
+                                                      settingsScrollState_.offset);
+        }
+        settingsScrollbar_ = ScrollHelper::ComputeMetrics(
+            layout_.settingsViewport,
+            layout_.settingsTotalHeight,
+            settingsScrollState_.offset,
+            dpi,
+            settingsScrollState_.hovered || settingsScrollState_.dragging);
+    } else {
+        settingsScrollbar_ = {};
+    }
+
     if (viewModel_.todos != nullptr) {
-        todoRows_ = ComputeTodoRows(layout_.todoListRect, *viewModel_.todos, viewModel_.todoScroll, dpi);
+        const RECT todoVp = ComputeTodoScrollViewport(dpi);
+        const int  vpH    = std::max<int>(1, todoVp.bottom - todoVp.top);
+        const int  totalH = ComputeTodoTotalHeight(dpi);
+        ScrollHelper::ClampState(todoScrollState_, vpH, totalH);
+        viewModel_.todoScroll = todoScrollState_.offset;
+        todoRows_ = ComputeTodoRows(layout_.todoListRect, *viewModel_.todos, todoScrollState_.offset, dpi);
+        todoScrollbar_ = ScrollHelper::ComputeMetrics(
+            todoVp,
+            totalH,
+            todoScrollState_.offset,
+            dpi,
+            todoScrollState_.hovered || todoScrollState_.dragging);
     } else {
         todoRows_.clear();
+        todoScrollbar_ = {};
     }
 }
 
 void DashboardWindow::SyncEditControlVisibility() {
-    if (editHwnd_ == nullptr || !IsWindow(editHwnd_)) {
-        return;
-    }
-
-    const bool shouldShow = (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Tasks);
-    if (!shouldShow) {
-        if (editVisible_) {
-            ShowWindow(editHwnd_, SW_HIDE);
-            editVisible_ = false;
+    if (editHwnd_ != nullptr && IsWindow(editHwnd_)) {
+        const bool shouldShow =
+            (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Tasks);
+        if (!shouldShow) {
+            if (editVisible_) {
+                ShowWindow(editHwnd_, SW_HIDE);
+                editVisible_ = false;
+            }
+        } else {
+            if (smallFont_ != nullptr && lastEditFont_ != smallFont_) {
+                SendMessageW(editHwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont_), TRUE);
+                lastEditFont_ = smallFont_;
+            }
+            if (!RectsEqual(lastEditRect_, layout_.todoEditRect)) {
+                SetWindowPos(editHwnd_,
+                             nullptr,
+                             layout_.todoEditRect.left,
+                             layout_.todoEditRect.top,
+                             std::max<int>(20, layout_.todoEditRect.right - layout_.todoEditRect.left),
+                             std::max<int>(18, layout_.todoEditRect.bottom - layout_.todoEditRect.top),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+                lastEditRect_ = layout_.todoEditRect;
+            }
+            if (!editVisible_) {
+                ShowWindow(editHwnd_, SW_SHOW);
+                editVisible_ = true;
+            }
         }
-        return;
     }
 
-    if (smallFont_ != nullptr && lastEditFont_ != smallFont_) {
-        SendMessageW(editHwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont_), TRUE);
-        lastEditFont_ = smallFont_;
-    }
-    if (!RectsEqual(lastEditRect_, layout_.todoEditRect)) {
-        SetWindowPos(editHwnd_,
-                     nullptr,
-                     layout_.todoEditRect.left,
-                     layout_.todoEditRect.top,
-                     std::max<int>(20, layout_.todoEditRect.right - layout_.todoEditRect.left),
-                     std::max<int>(18, layout_.todoEditRect.bottom - layout_.todoEditRect.top),
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-        lastEditRect_ = layout_.todoEditRect;
-    }
-    if (!editVisible_) {
-        ShowWindow(editHwnd_, SW_SHOW);
-        editVisible_ = true;
-    }
+    const bool showNotes =
+        (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Notes);
+    notesView_.UpdateView(viewModel_.notes, layout_.notesBounds, showNotes);
 }
 
 void DashboardWindow::CommitTodoInput() {
@@ -833,11 +987,18 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
         }
     }
     const std::wstring tasksTabLabel = L"Tasks (" + std::to_wstring(pendingCount) + L")";
+    const std::wstring notesTabLabel =
+        L"Notes (" + std::to_wstring(viewModel.totalNotesCount) + L")";
 
     drawBtn(layout.tabTasksBtn,
             tasksTabLabel.c_str(),
             viewModel.config.dashboardTab == model::DashboardTab::Tasks,
             DashboardAction::SelectTabTasks);
+
+    drawBtn(layout.tabNotesBtn,
+            notesTabLabel.c_str(),
+            viewModel.config.dashboardTab == model::DashboardTab::Notes,
+            DashboardAction::SelectTabNotes);
 
     if (viewModel.config.dashboardTab == model::DashboardTab::Tasks) {
         drawBtn(layout.todoClearBtn, L"Clear Done", false, DashboardAction::TodoClearCompleted);
@@ -849,19 +1010,15 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
             DashboardAction::SelectTabSettings);
     drawBtn(layout.exitBtn, L"Exit", false, DashboardAction::Exit, true);
 
-    // Content header
-    SelectObject(memDc, titleFont_);
-    SetTextColor(memDc, pal.textPrimary);
-    RECT hdrRc = layout.headerRect;
-    DrawTextW(memDc,
-              (viewModel.config.dashboardTab == model::DashboardTab::Tasks)
-                  ? L"Tasks & Notes"
-                  : L"Desktop Widget Settings",
-              -1,
-              &hdrRc,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (viewModel.config.dashboardTab == model::DashboardTab::Notes) {
+        notesView_.PaintToDc(memDc, layout.notesBounds, viewModel.notes);
+    } else if (viewModel.config.dashboardTab == model::DashboardTab::Tasks) {
+        // Content header
+        SelectObject(memDc, titleFont_);
+        SetTextColor(memDc, pal.textPrimary);
+        RECT hdrRc = layout.headerRect;
+        DrawTextW(memDc, L"Tasks", -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    if (viewModel.config.dashboardTab == model::DashboardTab::Tasks) {
         // Direct input frame + green accept button
         DrawRoundedPanel(memDc, layout.todoInputBox, btnRadius, pal.inputBg, pal.accent);
         drawBtn(layout.todoAcceptBtn,
@@ -885,6 +1042,13 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
                       &emptyRc,
                       DT_CENTER | DT_SINGLELINE);
         } else {
+            const int savedTodoDc = SaveDC(memDc);
+            IntersectClipRect(memDc,
+                              layout.todoListRect.left + 1,
+                              layout.todoListRect.top + 1,
+                              layout.todoListRect.right - 1,
+                              layout.todoListRect.bottom - 1);
+
             const auto rows = ComputeTodoRows(
                 layout.todoListRect, *viewModel.todos, viewModel.todoScroll, dpi);
             const int checkRadius = ScaleByDpi(4, dpi);
@@ -944,8 +1108,41 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
                     DrawTextW(memDc, L"\x00D7", -1, &delRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 }
             }
+
+            // Draggable Windows 11 Fluent scrollbar for Tasks list
+            const int  todoPadY   = ScaleByDpi(4, dpi);
+            const RECT todoVp     = {layout.todoListRect.left + 2,
+                                     layout.todoListRect.top + todoPadY,
+                                     layout.todoListRect.right - ScaleByDpi(2, dpi),
+                                     std::max<int>(layout.todoListRect.top + todoPadY + 1,
+                                                   layout.todoListRect.bottom - todoPadY)};
+            const int  todoTotalH = static_cast<int>(viewModel.todos->size()) *
+                                        ScaleByDpi(kBaseTodoRowH, dpi) +
+                                    2 * todoPadY;
+            const bool todoSbExp = viewModel.todoScrollbarHovered || viewModel.todoScrollbarDragging;
+            const ScrollbarMetrics todoSb = ScrollHelper::ComputeMetrics(
+                todoVp, todoTotalH, viewModel.todoScroll, dpi, todoSbExp);
+            ScrollHelper::PaintScrollbar(memDc,
+                                         todoSb,
+                                         pal.buttonBg,
+                                         pal.textSecondary,
+                                         pal.accent,
+                                         todoSbExp,
+                                         viewModel.todoScrollbarDragging);
+
+            RestoreDC(memDc, savedTodoDc);
         }
     } else {
+        // Content header for Settings tab
+        SelectObject(memDc, titleFont_);
+        SetTextColor(memDc, pal.textPrimary);
+        RECT hdrRc = layout.headerRect;
+        DrawTextW(memDc,
+                  L"Widget & Notepad Settings",
+                  -1,
+                  &hdrRc,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
         // Scrollable Settings viewport
         const int savedDc = SaveDC(memDc);
         IntersectClipRect(memDc,
@@ -997,23 +1194,36 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
         drawBtn(layout.btnFilterPending, L"Pending Only", !cfg.widgetShowCompleted, DashboardAction::WidgetFilterPending);
         drawBtn(layout.btnFilterAll, L"Show Completed", cfg.widgetShowCompleted, DashboardAction::WidgetFilterAll);
 
+        drawCardLabel(layout.cardNotesAutoSave, layout.lblNotesAutoSave, L"Notepad Auto-Save");
+        drawBtn(layout.btnNotesAutoSaveOn, L"On (1.5s)", cfg.notesAutoSave, DashboardAction::NotesAutoSaveOn);
+        drawBtn(layout.btnNotesAutoSaveOff, L"Manual Only", !cfg.notesAutoSave, DashboardAction::NotesAutoSaveOff);
+
+        drawCardLabel(layout.cardNotesWrap, layout.lblNotesWrap, L"Notepad Word Wrap");
+        drawBtn(layout.btnNotesWrapOn, L"Wrap Lines", cfg.notesWordWrap, DashboardAction::NotesWordWrapOn);
+        drawBtn(layout.btnNotesWrapOff, L"No Wrap", !cfg.notesWordWrap, DashboardAction::NotesWordWrapOff);
+
+        drawCardLabel(layout.cardNotesFont, layout.lblNotesFont, L"Notepad Editor Font");
+        drawBtn(layout.btnNotesFontSegoe, L"Segoe UI", !cfg.notesMonospace, DashboardAction::NotesFontSegoe);
+        drawBtn(layout.btnNotesFontMono, L"Monospace", cfg.notesMonospace, DashboardAction::NotesFontMono);
+
+        drawCardLabel(layout.cardNotesSize, layout.lblNotesSize, L"Notepad Font Size");
+        drawBtn(layout.btnNotesSize9, L"Small (9pt)", cfg.notesFontSizePt == 9, DashboardAction::NotesFontSize9);
+        drawBtn(layout.btnNotesSize10, L"Medium (10pt)", cfg.notesFontSizePt == 10, DashboardAction::NotesFontSize10);
+        drawBtn(layout.btnNotesSize12, L"Large (12pt)", cfg.notesFontSizePt == 12, DashboardAction::NotesFontSize12);
+
         RestoreDC(memDc, savedDc);
 
-        // Slim scrollbar indicator on the right edge of Settings viewport
-        const int viewH = layout.settingsViewport.bottom - layout.settingsViewport.top;
-        if (layout.settingsTotalHeight > viewH && viewH > 20) {
-            const int barW      = ScaleByDpi(4, dpi);
-            const int barX      = layout.settingsViewport.right - barW;
-            const int maxScroll = layout.settingsTotalHeight - viewH;
-            const int clamped   = std::clamp(viewModel.settingsScroll, 0, maxScroll);
-            const int thumbH    = std::max(ScaleByDpi(28, dpi), (viewH * viewH) / layout.settingsTotalHeight);
-            const int thumbY    = layout.settingsViewport.top +
-                                  ((viewH - thumbH) * clamped) / std::max(1, maxScroll);
-            RECT   thumbRc{barX, thumbY, barX + barW, thumbY + thumbH};
-            HBRUSH thumbBr = CreateSolidBrush(pal.textSecondary);
-            FillRect(memDc, &thumbRc, thumbBr);
-            DeleteObject(thumbBr);
-        }
+        // Draggable Windows 11 Fluent scrollbar on the right edge of Settings viewport
+        const bool setSbExp = viewModel.settingsScrollbarHovered || viewModel.settingsScrollbarDragging;
+        const ScrollbarMetrics setSb = ScrollHelper::ComputeMetrics(
+            layout.settingsViewport, layout.settingsTotalHeight, viewModel.settingsScroll, dpi, setSbExp);
+        ScrollHelper::PaintScrollbar(memDc,
+                                     setSb,
+                                     pal.cardBackground,
+                                     pal.textSecondary,
+                                     pal.accent,
+                                     setSbExp,
+                                     viewModel.settingsScrollbarDragging);
     }
 
     SelectObject(memDc, oldFont);
@@ -1038,43 +1248,112 @@ void DashboardWindow::NotifyWindowBounds() {
     }
 }
 
+void DashboardWindow::StartSmoothScrollTimer() {
+    if (!scrollTimerActive_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+        if (SetTimer(hwnd_, kTimerSmoothScroll, ScrollHelper::kSmoothScrollIntervalMs, nullptr) != 0) {
+            scrollTimerActive_ = true;
+        }
+    }
+}
+
+void DashboardWindow::StopSmoothScrollTimer() noexcept {
+    if (scrollTimerActive_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+        KillTimer(hwnd_, kTimerSmoothScroll);
+    }
+    scrollTimerActive_ = false;
+}
+
+void DashboardWindow::EndActiveScrollbarDrag() noexcept {
+    bool wasDragging = false;
+    if (todoScrollState_.dragging) {
+        ScrollHelper::EndDrag(todoScrollState_);
+        wasDragging = true;
+    }
+    if (settingsScrollState_.dragging) {
+        ScrollHelper::EndDrag(settingsScrollState_);
+        wasDragging = true;
+    }
+    notesView_.HandleCaptureLost();
+    if (wasDragging) {
+        if (hwnd_ != nullptr && GetCapture() == hwnd_) {
+            ReleaseCapture();
+        }
+        if (hwnd_ != nullptr && IsWindow(hwnd_)) {
+            RecalculateLayout();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+    }
+}
+
 void DashboardWindow::UpdateHover(int x, int y) {
+    const bool nextTodoSb =
+        (viewModel_.config.dashboardTab == model::DashboardTab::Tasks) &&
+        (todoScrollState_.dragging ||
+         ScrollHelper::HitTest(x, y, todoScrollbar_) != ScrollbarHit::None);
+    const bool nextSetSb =
+        (viewModel_.config.dashboardTab == model::DashboardTab::Settings) &&
+        (settingsScrollState_.dragging ||
+         ScrollHelper::HitTest(x, y, settingsScrollbar_) != ScrollbarHit::None);
+
     const DashboardHitResult next =
-        HitTest(x, y, viewModel_.config.dashboardTab, layout_, todoRows_);
-    if (next.action != viewModel_.hovered.action || next.itemId != viewModel_.hovered.itemId) {
-        viewModel_.hovered = next;
+        (nextTodoSb || nextSetSb)
+            ? DashboardHitResult{}
+            : HitTest(x, y, viewModel_.config.dashboardTab, layout_, todoRows_);
+
+    const bool sbChanged =
+        (nextTodoSb != todoScrollState_.hovered) || (nextSetSb != settingsScrollState_.hovered);
+    if (next.action != viewModel_.hovered.action || next.itemId != viewModel_.hovered.itemId ||
+        sbChanged) {
+        viewModel_.hovered           = next;
+        todoScrollState_.hovered     = nextTodoSb;
+        settingsScrollState_.hovered = nextSetSb;
+        if (sbChanged) {
+            RecalculateLayout();
+        }
         if (hwnd_ != nullptr && IsWindow(hwnd_)) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
     }
 }
 
-void DashboardWindow::ScrollCurrentView(int deltaNotches) {
-    const int dpi  = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
-    const int step = ScaleByDpi(36, dpi);
+void DashboardWindow::HandleWheelRaw(int rawWheelDelta) {
+    if (rawWheelDelta == 0) {
+        return;
+    }
+    const int dpi = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
 
+    ScrollWheelResult res{};
     if (viewModel_.config.dashboardTab == model::DashboardTab::Tasks) {
-        if (viewModel_.todos == nullptr) {
+        if (viewModel_.todos == nullptr || todoScrollState_.dragging) {
             return;
         }
-        const int rowH      = ScaleByDpi(kBaseTodoRowH, dpi);
-        const int listH     = std::max<int>(1, layout_.todoListRect.bottom - layout_.todoListRect.top);
-        const int maxScroll = std::max(0, static_cast<int>(viewModel_.todos->size()) * rowH - listH + 8);
-        const int next      = std::clamp(viewModel_.todoScroll - deltaNotches * step, 0, maxScroll);
-        if (next != viewModel_.todoScroll) {
-            viewModel_.todoScroll = next;
-            RecalculateLayout();
-            InvalidateRect(hwnd_, nullptr, FALSE);
+        const RECT todoVp = ComputeTodoScrollViewport(dpi);
+        const int  vpH    = std::max<int>(1, todoVp.bottom - todoVp.top);
+        const int  totalH = ComputeTodoTotalHeight(dpi);
+        res = ScrollHelper::ApplyWheelDelta(todoScrollState_, rawWheelDelta, vpH, totalH, dpi);
+        viewModel_.todoScroll = todoScrollState_.offset;
+    } else if (viewModel_.config.dashboardTab == model::DashboardTab::Settings) {
+        if (settingsScrollState_.dragging) {
+            return;
         }
+        const int viewH = std::max<int>(1, layout_.settingsViewport.bottom - layout_.settingsViewport.top);
+        res = ScrollHelper::ApplyWheelDelta(
+            settingsScrollState_, rawWheelDelta, viewH, layout_.settingsTotalHeight, dpi);
+        viewModel_.settingsScroll = settingsScrollState_.offset;
     } else {
-        const int viewH     = std::max<int>(1, layout_.settingsViewport.bottom - layout_.settingsViewport.top);
-        const int maxScroll = std::max(0, layout_.settingsTotalHeight - viewH);
-        const int next      = std::clamp(viewModel_.settingsScroll - deltaNotches * step, 0, maxScroll);
-        if (next != viewModel_.settingsScroll) {
-            viewModel_.settingsScroll = next;
-            RecalculateLayout();
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
+        return;
+    }
+
+    if (res.needAnimation) {
+        StartSmoothScrollTimer();
+    } else if (std::abs(rawWheelDelta) < WHEEL_DELTA) {
+        StopSmoothScrollTimer();
+    }
+
+    if (res.changed) {
+        RecalculateLayout();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        UpdateWindow(hwnd_);
     }
 }
 
@@ -1150,8 +1429,58 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             Hide();
             return 0;
 
+        case WM_COMMAND:
+            if (notesView_.HandleCommand(wParam, lParam)) {
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+        case WM_NOTIFY:
+            if (notesView_.HandleNotify(lParam)) {
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+        case WM_TIMER:
+            if (wParam == kTimerSmoothScroll) {
+                const int dpi       = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
+                bool      changed   = false;
+                bool      keepGoing = false;
+                if (viewModel_.config.dashboardTab == model::DashboardTab::Tasks) {
+                    const RECT todoVp = ComputeTodoScrollViewport(dpi);
+                    const int  vpH    = std::max<int>(1, todoVp.bottom - todoVp.top);
+                    keepGoing         = ScrollHelper::StepAnimation(
+                        todoScrollState_, vpH, ComputeTodoTotalHeight(dpi), &changed);
+                    viewModel_.todoScroll = todoScrollState_.offset;
+                } else if (viewModel_.config.dashboardTab == model::DashboardTab::Settings) {
+                    const int viewH =
+                        std::max<int>(1, layout_.settingsViewport.bottom - layout_.settingsViewport.top);
+                    keepGoing = ScrollHelper::StepAnimation(
+                        settingsScrollState_, viewH, layout_.settingsTotalHeight, &changed);
+                    viewModel_.settingsScroll = settingsScrollState_.offset;
+                }
+                if (!keepGoing) {
+                    StopSmoothScrollTimer();
+                }
+                if (changed) {
+                    RecalculateLayout();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    UpdateWindow(hwnd);
+                }
+                return 0;
+            }
+            if (notesView_.HandleTimer(wParam)) {
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+
         case WM_CTLCOLOREDIT: {
-            auto*                  dc  = reinterpret_cast<HDC>(wParam);
+            auto*  dc       = reinterpret_cast<HDC>(wParam);
+            auto*  editCtrl = reinterpret_cast<HWND>(lParam);
+            HBRUSH notesBr  = nullptr;
+            if (notesView_.HandleCtlColorEdit(dc, editCtrl, notesBr)) {
+                return reinterpret_cast<LRESULT>(notesBr);
+            }
             const DashboardPalette pal = GetPaletteForTheme(viewModel_.systemTheme);
             EnsureInputBrush(pal.inputBg);
             SetTextColor(dc, pal.textPrimary);
@@ -1168,12 +1497,89 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             HDC         dc = BeginPaint(hwnd, &ps);
             RECT        rc{};
             GetClientRect(hwnd, &rc);
-            PaintToDc(dc, rc.right - rc.left, rc.bottom - rc.top, viewModel_);
+            DashboardViewModel paintVm           = viewModel_;
+            paintVm.todoScroll                   = todoScrollState_.offset;
+            paintVm.todoScrollbarHovered         = todoScrollState_.hovered;
+            paintVm.todoScrollbarDragging        = todoScrollState_.dragging;
+            paintVm.settingsScroll               = settingsScrollState_.offset;
+            paintVm.settingsScrollbarHovered     = settingsScrollState_.hovered;
+            paintVm.settingsScrollbarDragging    = settingsScrollState_.dragging;
+            paintVm.notes.dirty                  = notesView_.IsDirty();
+            paintVm.notes.stats                  = notesView_.LiveStats();
+            paintVm.notes.hovered                = notesView_.Hovered();
+            paintVm.notes.pagesScroll            = notesView_.PagesScroll();
+            paintVm.notes.pagesScrollbarHovered  = notesView_.PagesScrollbarHovered();
+            paintVm.notes.pagesScrollbarDragging = notesView_.PagesScrollbarDragging();
+            PaintToDc(dc, rc.right - rc.left, rc.bottom - rc.top, paintVm);
             EndPaint(hwnd, &ps);
             return 0;
         }
 
+        case WM_LBUTTONDOWN: {
+            const int x = static_cast<short>(LOWORD(lParam));
+            const int y = static_cast<short>(HIWORD(lParam));
+
+            if (viewModel_.config.dashboardTab == model::DashboardTab::Tasks) {
+                if (ScrollHelper::BeginDrag(todoScrollState_, x, y, todoScrollbar_)) {
+                    StopSmoothScrollTimer();
+                    viewModel_.todoScroll = todoScrollState_.offset;
+                    SetCapture(hwnd);
+                    RecalculateLayout();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    UpdateWindow(hwnd);
+                    return 0;
+                }
+            } else if (viewModel_.config.dashboardTab == model::DashboardTab::Settings) {
+                if (ScrollHelper::BeginDrag(settingsScrollState_, x, y, settingsScrollbar_)) {
+                    StopSmoothScrollTimer();
+                    viewModel_.settingsScroll = settingsScrollState_.offset;
+                    SetCapture(hwnd);
+                    RecalculateLayout();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    UpdateWindow(hwnd);
+                    return 0;
+                }
+            } else if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
+                if (notesView_.HandleLButtonDown(x, y)) {
+                    return 0;
+                }
+            }
+            return 0;
+        }
+
         case WM_MOUSEMOVE: {
+            const int x = static_cast<short>(LOWORD(lParam));
+            const int y = static_cast<short>(HIWORD(lParam));
+
+            if (todoScrollState_.dragging) {
+                if ((wParam & MK_LBUTTON) == 0) {
+                    EndActiveScrollbarDrag();
+                    UpdateHover(x, y);
+                } else if (ScrollHelper::UpdateDrag(todoScrollState_, y, todoScrollbar_)) {
+                    viewModel_.todoScroll = todoScrollState_.offset;
+                    RecalculateLayout();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    UpdateWindow(hwnd);
+                }
+                return 0;
+            }
+            if (settingsScrollState_.dragging) {
+                if ((wParam & MK_LBUTTON) == 0) {
+                    EndActiveScrollbarDrag();
+                    UpdateHover(x, y);
+                } else if (ScrollHelper::UpdateDrag(settingsScrollState_, y, settingsScrollbar_)) {
+                    viewModel_.settingsScroll = settingsScrollState_.offset;
+                    RecalculateLayout();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    UpdateWindow(hwnd);
+                }
+                return 0;
+            }
+            if (notesView_.PagesScrollbarDragging()) {
+                notesView_.HandleMouseMove(x, y, wParam);
+                return 0;
+            }
+
             if (!trackingMouse_) {
                 TRACKMOUSEEVENT tme{};
                 tme.cbSize    = sizeof(tme);
@@ -1182,37 +1588,68 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 TrackMouseEvent(&tme);
                 trackingMouse_ = true;
             }
-            const int x = static_cast<short>(LOWORD(lParam));
-            const int y = static_cast<short>(HIWORD(lParam));
             UpdateHover(x, y);
+            if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
+                notesView_.HandleMouseMove(x, y, wParam);
+            }
             return 0;
         }
 
         case WM_MOUSELEAVE:
             trackingMouse_ = false;
-            UpdateHover(-1, -1);
+            if (!todoScrollState_.dragging && !settingsScrollState_.dragging) {
+                UpdateHover(-1, -1);
+            }
+            notesView_.HandleMouseLeave();
             return 0;
 
         case WM_MOUSEWHEEL: {
-            const int delta = GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA;
-            if (delta != 0) {
-                ScrollCurrentView(delta);
+            const int rawDelta = GET_WHEEL_DELTA_WPARAM(wParam);
+            if (rawDelta != 0) {
+                if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
+                    POINT pt{static_cast<short>(LOWORD(lParam)),
+                             static_cast<short>(HIWORD(lParam))};
+                    ScreenToClient(hwnd, &pt);
+                    if (notesView_.HandleMouseWheel(pt.x, pt.y, rawDelta)) {
+                        return 0;
+                    }
+                    return DefWindowProcW(hwnd, msg, wParam, lParam);
+                }
+                HandleWheelRaw(rawDelta);
             }
             return 0;
         }
 
         case WM_LBUTTONUP: {
-            const int                x = static_cast<short>(LOWORD(lParam));
-            const int                y = static_cast<short>(HIWORD(lParam));
+            const int x = static_cast<short>(LOWORD(lParam));
+            const int y = static_cast<short>(HIWORD(lParam));
+
+            if (todoScrollState_.dragging || settingsScrollState_.dragging) {
+                EndActiveScrollbarDrag();
+                UpdateHover(x, y);
+                return 0;
+            }
+            if (notesView_.PagesScrollbarDragging()) {
+                notesView_.HandleLButtonUp(x, y);
+                return 0;
+            }
+
             const DashboardHitResult hit =
                 HitTest(x, y, viewModel_.config.dashboardTab, layout_, todoRows_);
             if (hit.action == DashboardAction::TodoAcceptInput) {
                 CommitTodoInput();
             } else if (hit.action != DashboardAction::None && onAction_) {
                 onAction_(hit.action, hit.itemId);
+            } else if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
+                notesView_.HandleLButtonUp(x, y);
             }
             return 0;
         }
+
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            EndActiveScrollbarDrag();
+            return 0;
 
         case WM_DPICHANGED: {
             const int newDpi = HIWORD(wParam);
