@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(TaskNotes
-    VERSION 1.1.1
+    VERSION 1.1.2
     DESCRIPTION "Native Windows 11 Desktop Tasks & Notes Widget"
     LANGUAGES CXX
 )
