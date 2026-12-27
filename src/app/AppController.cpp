@@ -1,0 +1,593 @@
+#include "tasknotes/app/AppController.h"
+
+#include "resource.h"
+
+#include <utility>
+
+namespace tasknotes::app {
+
+namespace {
+
+using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+using GetDpiForWindowFn               = UINT(WINAPI*)(HWND);
+
+void EnablePerMonitorV2Dpi() noexcept {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 == nullptr) {
+        return;
+    }
+    FARPROC raw = GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+    auto fn = reinterpret_cast<SetProcessDpiAwarenessContextFn>(reinterpret_cast<void*>(raw));
+    if (fn != nullptr) {
+        fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+int QueryDpiForWindow(HWND hwnd) noexcept {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 != nullptr && hwnd != nullptr) {
+        FARPROC raw = GetProcAddress(user32, "GetDpiForWindow");
+        auto fn = reinterpret_cast<GetDpiForWindowFn>(reinterpret_cast<void*>(raw));
+        if (fn != nullptr) {
+            const UINT dpi = fn(hwnd);
+            if (dpi > 0) {
+                return static_cast<int>(dpi);
+            }
+        }
+    }
+    HDC screenDc = GetDC(nullptr);
+    int dpi      = constants::kBaseDpi;
+    if (screenDc != nullptr) {
+        dpi = GetDeviceCaps(screenDc, LOGPIXELSX);
+        ReleaseDC(nullptr, screenDc);
+    }
+    return (dpi > 0) ? dpi : constants::kBaseDpi;
+}
+
+} // namespace
+
+AppController::AppController(std::wstring mutexName, config::ConfigManager configManager)
+    : mutexName_(std::move(mutexName)), configManager_(std::move(configManager)) {}
+
+AppController::~AppController() {
+    RemoveTrayIcon();
+    desktopWidget_.Shutdown();
+    dashboardWindow_.Shutdown();
+    if (sentinelHwnd_ != nullptr && IsWindow(sentinelHwnd_)) {
+        DestroyWindow(sentinelHwnd_);
+        sentinelHwnd_ = nullptr;
+    }
+    ReleaseSingleInstanceMutex();
+}
+
+bool AppController::AcquireSingleInstanceMutex() {
+    if (singleInstanceMutex_ != nullptr) {
+        return true;
+    }
+    singleInstanceMutex_ = CreateMutexW(nullptr, TRUE, mutexName_.c_str());
+    if (singleInstanceMutex_ == nullptr) {
+        return false;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        ReleaseSingleInstanceMutex();
+        return false;
+    }
+    return true;
+}
+
+void AppController::ReleaseSingleInstanceMutex() noexcept {
+    if (singleInstanceMutex_ != nullptr) {
+        CloseHandle(singleInstanceMutex_);
+        singleInstanceMutex_ = nullptr;
+    }
+}
+
+model::SystemTheme AppController::DetectSystemTheme() noexcept {
+    HKEY  key   = nullptr;
+    DWORD value = 0;
+    DWORD size  = sizeof(DWORD);
+    const LSTATUS status =
+        RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                      0,
+                      KEY_READ,
+                      &key);
+    if (status == ERROR_SUCCESS && key != nullptr) {
+        DWORD type = 0;
+        if (RegQueryValueExW(key,
+                             L"AppsUseLightTheme",
+                             nullptr,
+                             &type,
+                             reinterpret_cast<LPBYTE>(&value),
+                             &size) == ERROR_SUCCESS &&
+            type == REG_DWORD) {
+            RegCloseKey(key);
+            return (value != 0) ? model::SystemTheme::Light : model::SystemTheme::Dark;
+        }
+        RegCloseKey(key);
+    }
+    return model::SystemTheme::Dark;
+}
+
+CommandOutcome AppController::ReduceTrayCommand(UINT                      commandId,
+                                                model::UserConfiguration& config) noexcept {
+    CommandOutcome out{};
+    switch (commandId) {
+        case IDM_OPEN_DASHBOARD:
+            out.openDashboard = true;
+            break;
+        case IDM_OPEN_SETTINGS:
+            out.openSettings = true;
+            break;
+        case IDM_TOGGLE_WIDGET:
+            config.widgetEnabled = !config.widgetEnabled;
+            out.configChanged    = true;
+            break;
+        case IDM_TOGGLE_LOCK:
+            config.widgetLocked = !config.widgetLocked;
+            out.configChanged   = true;
+            break;
+        case IDM_RESET_WIDGET_POS:
+            config.widgetPosX  = constants::kUnsetWindowCoord;
+            config.widgetPosY  = constants::kUnsetWindowCoord;
+            out.configChanged  = true;
+            out.resetWidgetPos = true;
+            break;
+        case IDM_EXIT:
+            out.requestExit = true;
+            break;
+        default:
+            break;
+    }
+    return out;
+}
+
+bool AppController::RegisterSentinelClass(HINSTANCE instance) const {
+    WNDCLASSEXW wc{};
+    wc.cbSize        = sizeof(WNDCLASSEXW);
+    wc.lpfnWndProc   = &AppController::StaticSentinelWndProc;
+    wc.hInstance     = instance;
+    wc.lpszClassName = constants::kSentinelWindowClassName;
+    return RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+bool AppController::CreateSentinelWindow(HINSTANCE instance) {
+    sentinelHwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                                    constants::kSentinelWindowClassName,
+                                    L"TaskNotes Sentinel",
+                                    WS_POPUP,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    nullptr,
+                                    nullptr,
+                                    instance,
+                                    this);
+    return sentinelHwnd_ != nullptr;
+}
+
+void AppController::AddTrayIcon() {
+    if (sentinelHwnd_ == nullptr || instance_ == nullptr) {
+        return;
+    }
+    NOTIFYICONDATAW nid{};
+    nid.cbSize           = sizeof(NOTIFYICONDATAW);
+    nid.hWnd             = sentinelHwnd_;
+    nid.uID              = constants::kTrayIconId;
+    nid.uFlags           = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = constants::kTrayCallbackMsg;
+    nid.hIcon            = static_cast<HICON>(LoadImageW(instance_,
+                                                         MAKEINTRESOURCEW(IDI_APP_ICON),
+                                                         IMAGE_ICON,
+                                                         GetSystemMetrics(SM_CXSMICON),
+                                                         GetSystemMetrics(SM_CYSMICON),
+                                                         LR_SHARED));
+    lstrcpynW(nid.szTip, L"TaskNotes \x2014 Tasks & Homescreen Notes", ARRAYSIZE(nid.szTip));
+    if (Shell_NotifyIconW(NIM_ADD, &nid) != FALSE) {
+        trayIconAdded_ = true;
+    }
+}
+
+void AppController::RemoveTrayIcon() noexcept {
+    if (!trayIconAdded_ || sentinelHwnd_ == nullptr) {
+        return;
+    }
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd   = sentinelHwnd_;
+    nid.uID    = constants::kTrayIconId;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    trayIconAdded_ = false;
+}
+
+void AppController::ShowTrayContextMenu(int screenX, int screenY) {
+    if (sentinelHwnd_ == nullptr) {
+        return;
+    }
+    HMENU menu = CreatePopupMenu();
+    if (menu == nullptr) {
+        return;
+    }
+
+    AppendMenuW(menu, MF_STRING, IDM_OPEN_DASHBOARD, L"Open Tasks Dashboard");
+    AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Settings...");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu,
+                MF_STRING | (config_.widgetEnabled ? MF_CHECKED : MF_UNCHECKED),
+                IDM_TOGGLE_WIDGET,
+                L"Show Homescreen Widget");
+    AppendMenuW(menu,
+                MF_STRING | (config_.widgetLocked ? MF_CHECKED : MF_UNCHECKED),
+                IDM_TOGGLE_LOCK,
+                L"Lock Widget Position");
+    AppendMenuW(menu, MF_STRING, IDM_RESET_WIDGET_POS, L"Reset Widget Position");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit TaskNotes");
+
+    SetForegroundWindow(sentinelHwnd_);
+    const UINT cmd = TrackPopupMenu(
+        menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, screenX, screenY, 0, sentinelHwnd_, nullptr);
+    PostMessageW(sentinelHwnd_, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    if (cmd != 0) {
+        OnTrayCommand(cmd);
+    }
+}
+
+void AppController::SaveConfigIfDirty() {
+    if (!config::ConfigManager::Equals(config_, lastSavedConfig_)) {
+        if (configManager_.Save(config_)) {
+            lastSavedConfig_ = config_;
+        }
+    }
+}
+
+ui::DesktopNotesViewModel AppController::BuildDesktopNotesViewModel() const noexcept {
+    ui::DesktopNotesViewModel vm{};
+    vm.items         = &todoStore_.Items();
+    vm.systemTheme   = systemTheme_;
+    vm.themeMode     = config_.widgetTheme;
+    vm.sizePreset    = config_.widgetSize;
+    vm.locked        = config_.widgetLocked;
+    vm.topmost       = config_.widgetTopmost;
+    vm.showCompleted = config_.widgetShowCompleted;
+    vm.opacityPct    = config_.widgetOpacityPct;
+    vm.dpiScale      = QueryDpiForWindow(desktopWidget_.GetHwnd());
+    return vm;
+}
+
+ui::DashboardViewModel AppController::BuildDashboardViewModel() const noexcept {
+    ui::DashboardViewModel vm{};
+    vm.todos       = &todoStore_.Items();
+    vm.config      = config_;
+    vm.systemTheme = systemTheme_;
+    vm.dpiScale    = QueryDpiForWindow(dashboardWindow_.GetHwnd());
+    return vm;
+}
+
+ui::DashboardBounds AppController::BuildDashboardBounds() const noexcept {
+    return ui::DashboardBounds{
+        config_.dashboardX, config_.dashboardY, config_.dashboardWidth, config_.dashboardHeight};
+}
+
+void AppController::RefreshAllViews() {
+    desktopWidget_.ApplyState(
+        config_.widgetEnabled, config_.widgetPosX, config_.widgetPosY, BuildDesktopNotesViewModel());
+    if (dashboardWindow_.IsVisible()) {
+        dashboardWindow_.UpdateState(BuildDashboardViewModel());
+    }
+}
+
+void AppController::OpenDashboard(model::DashboardTab tab) {
+    if (config_.dashboardTab != tab) {
+        config_.dashboardTab = tab;
+        SaveConfigIfDirty();
+    }
+    dashboardWindow_.Show(BuildDashboardViewModel(), BuildDashboardBounds());
+}
+
+void AppController::OnDesktopNotesAction(ui::DesktopNotesAction action, uint64_t itemId) {
+    if (action == ui::DesktopNotesAction::ToggleItem) {
+        if (todoStore_.ToggleTask(itemId)) {
+            RefreshAllViews();
+        }
+    } else if (action == ui::DesktopNotesAction::OpenDashboard) {
+        OpenDashboard(model::DashboardTab::Tasks);
+    }
+}
+
+void AppController::OnDesktopNotesMoved(int x, int y) {
+    config_.widgetPosX = x;
+    config_.widgetPosY = y;
+    SaveConfigIfDirty();
+}
+
+void AppController::OnTodoAdded(const std::wstring& text) {
+    if (todoStore_.AddTask(text) != 0) {
+        RefreshAllViews();
+    }
+}
+
+void AppController::OnDashboardBoundsChanged(int x, int y, int width, int height) {
+    config_.dashboardX      = x;
+    config_.dashboardY      = y;
+    config_.dashboardWidth  = width;
+    config_.dashboardHeight = height;
+    config_                 = config::ConfigManager::Sanitize(config_);
+    SaveConfigIfDirty();
+}
+
+void AppController::OnDashboardAction(ui::DashboardAction action, uint64_t itemId) {
+    bool changed = false;
+    switch (action) {
+        case ui::DashboardAction::SelectTabTasks:
+            config_.dashboardTab = model::DashboardTab::Tasks;
+            changed              = true;
+            break;
+        case ui::DashboardAction::SelectTabSettings:
+            config_.dashboardTab = model::DashboardTab::Settings;
+            changed              = true;
+            break;
+        case ui::DashboardAction::TodoClearCompleted:
+            if (todoStore_.ClearCompleted() > 0) {
+                RefreshAllViews();
+            }
+            return;
+        case ui::DashboardAction::TodoToggleItem:
+            if (todoStore_.ToggleTask(itemId)) {
+                RefreshAllViews();
+            }
+            return;
+        case ui::DashboardAction::TodoDeleteItem:
+            if (todoStore_.DeleteTask(itemId)) {
+                RefreshAllViews();
+            }
+            return;
+        case ui::DashboardAction::WidgetEnableOn:
+            config_.widgetEnabled = true;
+            changed               = true;
+            break;
+        case ui::DashboardAction::WidgetEnableOff:
+            config_.widgetEnabled = false;
+            changed               = true;
+            break;
+        case ui::DashboardAction::WidgetThemeAuto:
+            config_.widgetTheme = model::WidgetThemeMode::Auto;
+            changed             = true;
+            break;
+        case ui::DashboardAction::WidgetThemeDark:
+            config_.widgetTheme = model::WidgetThemeMode::Dark;
+            changed             = true;
+            break;
+        case ui::DashboardAction::WidgetThemeLight:
+            config_.widgetTheme = model::WidgetThemeMode::Light;
+            changed             = true;
+            break;
+        case ui::DashboardAction::WidgetLockStatic:
+            config_.widgetLocked = true;
+            changed              = true;
+            break;
+        case ui::DashboardAction::WidgetUnlockDrag:
+            config_.widgetLocked = false;
+            changed              = true;
+            break;
+        case ui::DashboardAction::WidgetResetPosition:
+            config_.widgetPosX = constants::kUnsetWindowCoord;
+            config_.widgetPosY = constants::kUnsetWindowCoord;
+            changed            = true;
+            break;
+        case ui::DashboardAction::WidgetLayerDesktop:
+            config_.widgetTopmost = false;
+            changed               = true;
+            break;
+        case ui::DashboardAction::WidgetLayerTopmost:
+            config_.widgetTopmost = true;
+            changed               = true;
+            break;
+        case ui::DashboardAction::WidgetOpacity75:
+            config_.widgetOpacityPct = 75;
+            changed                  = true;
+            break;
+        case ui::DashboardAction::WidgetOpacity85:
+            config_.widgetOpacityPct = 85;
+            changed                  = true;
+            break;
+        case ui::DashboardAction::WidgetOpacity95:
+            config_.widgetOpacityPct = 95;
+            changed                  = true;
+            break;
+        case ui::DashboardAction::WidgetOpacity100:
+            config_.widgetOpacityPct = 100;
+            changed                  = true;
+            break;
+        case ui::DashboardAction::WidgetSizeCompact:
+            config_.widgetSize = model::WidgetSizePreset::Compact;
+            changed            = true;
+            break;
+        case ui::DashboardAction::WidgetSizeMedium:
+            config_.widgetSize = model::WidgetSizePreset::Medium;
+            changed            = true;
+            break;
+        case ui::DashboardAction::WidgetSizeLarge:
+            config_.widgetSize = model::WidgetSizePreset::Large;
+            changed            = true;
+            break;
+        case ui::DashboardAction::WidgetFilterPending:
+            config_.widgetShowCompleted = false;
+            changed                     = true;
+            break;
+        case ui::DashboardAction::WidgetFilterAll:
+            config_.widgetShowCompleted = true;
+            changed                     = true;
+            break;
+        case ui::DashboardAction::Exit:
+            RequestGracefulExit();
+            return;
+        default:
+            return;
+    }
+
+    if (changed) {
+        config_ = config::ConfigManager::Sanitize(config_);
+        SaveConfigIfDirty();
+        RefreshAllViews();
+    }
+}
+
+void AppController::OnTrayCommand(UINT commandId) {
+    const CommandOutcome out = ReduceTrayCommand(commandId, config_);
+    if (out.requestExit) {
+        RequestGracefulExit();
+        return;
+    }
+    if (out.openDashboard) {
+        OpenDashboard(model::DashboardTab::Tasks);
+        return;
+    }
+    if (out.openSettings) {
+        OpenDashboard(model::DashboardTab::Settings);
+        return;
+    }
+    if (out.configChanged) {
+        SaveConfigIfDirty();
+        RefreshAllViews();
+    }
+}
+
+void AppController::OnDisplayOrThemeChanged() {
+    systemTheme_ = DetectSystemTheme();
+    RefreshAllViews();
+}
+
+void AppController::OnTaskbarCreated() {
+    trayIconAdded_ = false;
+    AddTrayIcon();
+    desktopWidget_.RebindDesktopOwner();
+}
+
+void AppController::RequestGracefulExit() {
+    if (exiting_) {
+        return;
+    }
+    exiting_ = true;
+    SaveConfigIfDirty();
+    RemoveTrayIcon();
+    desktopWidget_.Shutdown();
+    dashboardWindow_.Shutdown();
+    if (sentinelHwnd_ != nullptr && IsWindow(sentinelHwnd_)) {
+        DestroyWindow(sentinelHwnd_);
+        sentinelHwnd_ = nullptr;
+    }
+    PostQuitMessage(0);
+}
+
+int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
+    instance_ = instance;
+    EnablePerMonitorV2Dpi();
+
+    if (!AcquireSingleInstanceMutex()) {
+        return 0;
+    }
+
+    config_            = configManager_.Load();
+    lastSavedConfig_   = config_;
+    systemTheme_       = DetectSystemTheme();
+    taskbarCreatedMsg_ = RegisterWindowMessageW(constants::kTaskbarCreatedMsg);
+
+    todoStore_.Load();
+
+    if (!RegisterSentinelClass(instance) || !CreateSentinelWindow(instance)) {
+        ReleaseSingleInstanceMutex();
+        return 1;
+    }
+
+    AddTrayIcon();
+
+    desktopWidget_.Initialize(
+        instance,
+        [this](ui::DesktopNotesAction act, uint64_t id) { OnDesktopNotesAction(act, id); },
+        [this](int x, int y) { OnDesktopNotesMoved(x, y); });
+
+    dashboardWindow_.Initialize(
+        instance,
+        [this](ui::DashboardAction act, uint64_t id) { OnDashboardAction(act, id); },
+        [this](const std::wstring& txt) { OnTodoAdded(txt); },
+        [this](int x, int y, int w, int h) { OnDashboardBoundsChanged(x, y, w, h); });
+
+    RefreshAllViews();
+
+    // If the homescreen widget was turned off, open the Dashboard so the user sees the app.
+    if (!config_.widgetEnabled) {
+        OpenDashboard(config_.dashboardTab);
+    }
+
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    SaveConfigIfDirty();
+    RemoveTrayIcon();
+    ReleaseSingleInstanceMutex();
+    return static_cast<int>(msg.wParam);
+}
+
+LRESULT CALLBACK AppController::StaticSentinelWndProc(HWND   hwnd,
+                                                      UINT   msg,
+                                                      WPARAM wParam,
+                                                      LPARAM lParam) {
+    AppController* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        self     = static_cast<AppController*>(cs->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<AppController*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+
+    if (self != nullptr) {
+        return self->HandleSentinelMessage(hwnd, msg, wParam, lParam);
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+LRESULT AppController::HandleSentinelMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (taskbarCreatedMsg_ != 0 && msg == taskbarCreatedMsg_) {
+        OnTaskbarCreated();
+        return 0;
+    }
+
+    switch (msg) {
+        case constants::kTrayCallbackMsg:
+            if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
+                OpenDashboard(config_.dashboardTab);
+            } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ShowTrayContextMenu(pt.x, pt.y);
+            }
+            return 0;
+
+        case WM_SETTINGCHANGE:
+        case WM_DISPLAYCHANGE:
+            OnDisplayOrThemeChanged();
+            return 0;
+
+        case WM_QUERYENDSESSION:
+            return TRUE;
+
+        case WM_ENDSESSION:
+            if (wParam != FALSE) {
+                SaveConfigIfDirty();
+            }
+            return 0;
+
+        default:
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+} // namespace tasknotes::app

@@ -1,0 +1,165 @@
+#pragma once
+
+#include "tasknotes/model/Types.h"
+#include "tasknotes/todo/TodoStore.h"
+
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+namespace tasknotes::ui {
+
+enum class DesktopNotesAction {
+    None = 0,
+    ToggleItem,
+    OpenDashboard
+};
+
+struct DesktopNotesHitResult {
+    DesktopNotesAction action = DesktopNotesAction::None;
+    uint64_t           itemId = 0;
+};
+
+struct DesktopNotesSizePx {
+    int width  = constants::kNotesMediumW;
+    int height = constants::kNotesMediumH;
+};
+
+struct DesktopNotesPalette {
+    COLORREF background    = RGB(32, 32, 32);
+    COLORREF cardBg        = RGB(43, 43, 43);
+    COLORREF cardBorder    = RGB(58, 58, 58);
+    COLORREF windowBorder  = RGB(68, 68, 68);
+    COLORREF headerDivider = RGB(56, 56, 56);
+    COLORREF textPrimary   = RGB(245, 245, 245);
+    COLORREF textSecondary = RGB(166, 166, 166);
+    COLORREF accent        = RGB(96, 205, 255);
+    COLORREF accentText    = RGB(20, 20, 20);
+    COLORREF buttonBg      = RGB(52, 52, 52);
+    COLORREF buttonHover   = RGB(68, 68, 68);
+    COLORREF scrollTrack   = RGB(48, 48, 48);
+    COLORREF scrollThumb   = RGB(106, 106, 106);
+};
+
+struct DesktopNoteRowRects {
+    uint64_t itemId    = 0;
+    RECT     rowRect   = {0, 0, 0, 0};
+    RECT     checkRect = {0, 0, 0, 0};
+    RECT     textRect  = {0, 0, 0, 0};
+};
+
+struct DesktopNotesLayout {
+    RECT headerRect        = {0, 0, 0, 0};
+    RECT titleRect         = {0, 0, 0, 0};
+    RECT badgeRect         = {0, 0, 0, 0};
+    RECT openDashboardBtn  = {0, 0, 0, 0};
+    RECT listRect          = {0, 0, 0, 0};
+};
+
+struct DesktopNotesViewModel {
+    const std::vector<todo::TodoItem>* items         = nullptr;
+    model::SystemTheme                 systemTheme   = model::SystemTheme::Dark;
+    model::WidgetThemeMode             themeMode     = model::WidgetThemeMode::Auto;
+    model::WidgetSizePreset            sizePreset    = model::WidgetSizePreset::Medium;
+    bool                               locked        = true;
+    bool                               topmost       = false;
+    bool                               showCompleted = false;
+    uint8_t                            opacityPct    = constants::kDefaultOpacityPct;
+    int                                dpiScale      = constants::kBaseDpi;
+    int                                scrollOffset  = 0;
+    DesktopNotesHitResult              hovered{};
+};
+
+// Permanent Windows 11-themed static Desktop Homescreen Tasks & Notes widget.
+// Renders with DWM rounded corners, Fluent Dark/Light palettes, configurable opacity,
+// Progman-owned desktop-layer pinning (immune to Win+D), locked/unlocked drag support,
+// wrapped multi-line notes, and direct interactive checkboxes synced with TodoStore.
+class DesktopNotesWidget {
+public:
+    using ActionCallback   = std::function<void(DesktopNotesAction, uint64_t)>;
+    using PositionCallback = std::function<void(int x, int y)>;
+
+    DesktopNotesWidget() = default;
+    ~DesktopNotesWidget();
+
+    DesktopNotesWidget(const DesktopNotesWidget&) = delete;
+    DesktopNotesWidget& operator=(const DesktopNotesWidget&) = delete;
+
+    bool Initialize(HINSTANCE        instance,
+                    ActionCallback   onAction,
+                    PositionCallback onPositionChanged = {});
+    void Shutdown() noexcept;
+
+    // Shows or hides the widget and applies placement, Z-order layer, theme, and opacity.
+    void ApplyState(bool                         visible,
+                    int                          desiredX,
+                    int                          desiredY,
+                    const DesktopNotesViewModel& viewModel);
+
+    // Re-binds Progman desktop ownership after an explorer.exe restart.
+    void RebindDesktopOwner();
+
+    bool IsVisible() const noexcept;
+    HWND GetHwnd() const noexcept;
+
+    // Headless-testable rendering entry point painting directly onto targetDc.
+    bool PaintToDc(HDC                          targetDc,
+                   int                          width,
+                   int                          height,
+                   const DesktopNotesViewModel& viewModel);
+
+    // Pure static helpers (100% unit-testable without live windows):
+    static model::SystemTheme               ResolveEffectiveTheme(model::WidgetThemeMode mode,
+                                                                  model::SystemTheme     systemTheme) noexcept;
+    static DesktopNotesPalette              GetPaletteForTheme(model::SystemTheme theme) noexcept;
+    static DesktopNotesSizePx               ComputeSizePx(model::WidgetSizePreset preset, int dpi) noexcept;
+    static RECT                             ComputeWidgetRect(int                     desiredX,
+                                                              int                     desiredY,
+                                                              model::WidgetSizePreset preset,
+                                                              const RECT&             workArea,
+                                                              int                     dpi) noexcept;
+    static DesktopNotesLayout               ComputeLayout(int width, int height, int dpi) noexcept;
+    static std::vector<const todo::TodoItem*> FilterItems(const std::vector<todo::TodoItem>& items,
+                                                          bool                               showCompleted);
+    static std::vector<DesktopNoteRowRects> ComputeNoteRows(const RECT&                              listRect,
+                                                            const std::vector<const todo::TodoItem*>& visibleItems,
+                                                            int                                      scrollOffset,
+                                                            int                                      dpi,
+                                                            int*                                     outTotalHeight = nullptr);
+    static DesktopNotesHitResult            HitTest(int                                     x,
+                                                    int                                     y,
+                                                    const DesktopNotesLayout&               layout,
+                                                    const std::vector<DesktopNoteRowRects>& rows) noexcept;
+    static uint8_t                          OpacityPercentToAlpha(uint8_t opacityPct) noexcept;
+
+private:
+    void ApplyDwmAndLayerStyle(model::SystemTheme effectiveTheme, uint8_t opacityPct);
+    void ApplyWindowLayerOwner(bool topmost);
+    bool EnsureFonts(int dpi);
+    void DestroyFonts() noexcept;
+    void RecalculateLayout();
+    void UpdateHover(int x, int y);
+    void ScrollNotes(int deltaNotches);
+
+    static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    LRESULT                 HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+    HINSTANCE                        instance_       = nullptr;
+    HWND                             hwnd_           = nullptr;
+    ActionCallback                   onAction_{};
+    PositionCallback                 onPositionChanged_{};
+    DesktopNotesViewModel            viewModel_{};
+    DesktopNotesLayout               layout_{};
+    std::vector<DesktopNoteRowRects> noteRows_{};
+    int                              totalContentH_  = 0;
+    bool                             visible_        = false;
+    bool                             trackingMouse_  = false;
+    bool                             appliedTopmost_ = false;
+    int                              fontDpi_        = 0;
+    HFONT                            titleFont_      = nullptr;
+    HFONT                            itemFont_       = nullptr;
+    HFONT                            strikeFont_     = nullptr;
+    HFONT                            smallFont_      = nullptr;
+};
+
+} // namespace tasknotes::ui

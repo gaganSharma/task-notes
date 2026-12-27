@@ -1,0 +1,44 @@
+# TaskNotes
+
+![Version](https://img.shields.io/badge/Version-v1.0.0-purple)
+![Language](https://img.shields.io/badge/C%2B%2B-17-blue?logo=cplusplus)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?logo=windows)
+![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-Zero-brightgreen)
+![Architecture](https://img.shields.io/badge/Win32-Single--Threaded-informational)
+
+A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanent **Desktop Homescreen Tasks & Notes widget** paired with a standalone **Tasks & Settings Dashboard** and System Tray control.
+
+> **Project Origin**: `TaskNotes` was separated out of **NetSpeedTaskbar** (`v1.6.0`) into its own focused repository so network telemetry (`NetSpeedTaskbar v2.0.0+`) and desktop task management (`TaskNotes v1.0.0+`) can evolve independently with clean, single-purpose architectures. On first launch, `TaskNotes` automatically imports any existing tasks from `%LOCALAPPDATA%\NetSpeedTaskbar\todos.tsv` into `%LOCALAPPDATA%\TaskNotes\todos.tsv`.
+
+---
+
+## Features
+
+- **Permanent Windows 11 Homescreen Notes Card** — Borderless native Fluent card (`DWMWA_WINDOW_CORNER_PREFERENCE`, `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_BORDER_COLOR`, configurable `LWA_ALPHA` opacity) pinned to the desktop layer via `Progman` ownership + `HWND_BOTTOM` so it stays permanently on your Windows Homescreen behind regular apps and remains visible through **`Win + D` (Show Desktop)**.
+- **Static & Lockable Placement** — **Locked (Static)** by default so clicking checkboxes or scrolling never moves it accidentally; unlock in **Dashboard → Settings** (or the System Tray menu) to drag across monitors, with automatic multi-monitor `rcWork` clamping and one-click **Reset Pos**.
+- **Wrapped Multi-Line Notes & Two-Way Sync** — Long notes wrap neatly up to 3 lines with Windows 11 accent checkboxes, mouse-wheel scrolling, and instant live two-way sync with the Tasks Dashboard (`TodoStore`).
+- **Standalone Sidebar Dashboard (`Tasks` + Scrollable `Settings`)** — Click **`↗`** on the homescreen widget or click the System Tray icon to open the resizable Windows 11 Dashboard:
+  - **Tasks Tab**: Always-visible top direct input box (`Enter` or `✔` inserts at top), interactive checklist with strikethrough completion, hover delete (`×`), and **Clear Done**.
+  - **Settings Tab *(Scrollable)***: Houses every Desktop Tasks Widget preference — **On/Off**, **Windows 11 Theme (`Auto` / `Dark` / `Light`)**, **Position (`Locked` / `Unlocked` / `Reset Pos`)**, **Window Layer (`Desktop Homescreen` / `Always on Top`)**, **Opacity (`75%` / `85%` / `95%` / `100%`)**, **Size (`Compact` / `Medium` / `Large`)**, and **Displayed Tasks (`Pending Only` / `Show Completed`)**.
+- **Portable & Non-Invasive** — Zero external runtime dependencies (links strictly against `dwmapi`, `user32`, `gdi32`, `advapi32`, `shell32`), `asInvoker` UAC, `PerMonitorV2` DPI, single-instance mutex (`Local\TaskNotes_SingleInstance`), and zero startup Registry hooks.
+
+---
+
+## Quick Start
+
+```powershell
+# Versioned SemVer auto-build into build/v1.0.0/ + run unit tests
+powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -RunTests
+
+# Launch the latest built version listed in package.json
+.\run_latest.bat
+
+# Bump SemVer version automatically (patch | minor | major)
+powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -Bump patch -RunTests
+```
+
+---
+
+## Documentation
+
+- **[User Guide & Registry Reference](docs/USER_GUIDE.md)** — Homescreen widget behavior, Dashboard Settings reference, `HKCU\Software\TaskNotes` schema, startup folder setup, and clean uninstall.

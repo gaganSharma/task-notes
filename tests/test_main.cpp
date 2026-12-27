@@ -1,0 +1,24 @@
+#include <iostream>
+
+int RunTodoTests();
+int RunConfigTests();
+int RunDesktopNotesTests();
+int RunDashboardTests();
+int RunAppTests();
+
+int main() {
+    int failures = 0;
+    failures += RunTodoTests();
+    failures += RunConfigTests();
+    failures += RunDesktopNotesTests();
+    failures += RunDashboardTests();
+    failures += RunAppTests();
+
+    if (failures == 0) {
+        std::cout << "All TaskNotes tests passed.\n";
+        return 0;
+    }
+
+    std::cerr << failures << " test(s) failed.\n";
+    return 1;
+}

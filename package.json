@@ -1,0 +1,82 @@
+{
+  "name": "task-notes",
+  "displayName": "TaskNotes",
+  "version": "1.0.0",
+  "description": "Zero-dependency native C++17 Win32 Windows 11-themed permanent Homescreen Tasks & Notes widget with standalone Sidebar Dashboard, live two-way sync, and System Tray control.",
+  "author": "Gagan Sharma",
+  "copyright": "Copyright (C) 2026 Gagan Sharma",
+  "license": "MIT",
+  "platform": {
+    "os": "win32",
+    "arch": "x64",
+    "minWindows": "10.0.15063",
+    "uacLevel": "asInvoker",
+    "dpiAwareness": "PerMonitorV2"
+  },
+  "language": {
+    "standard": "C++17",
+    "runtimeDependencies": "none",
+    "win32Libraries": [
+      "dwmapi",
+      "user32",
+      "gdi32",
+      "advapi32",
+      "shell32"
+    ]
+  },
+  "architecture": {
+    "uiThreading": "single-ui-thread",
+    "singleInstanceMutex": "Local\\TaskNotes_SingleInstance",
+    "storage": {
+      "registryKey": "HKCU\\Software\\TaskNotes",
+      "todoFile": "%LOCALAPPDATA%\\TaskNotes\\todos.tsv",
+      "legacyImportFile": "%LOCALAPPDATA%\\NetSpeedTaskbar\\todos.tsv",
+      "startupRegistration": "none (user-managed via shell:startup or Task Scheduler)"
+    },
+    "features": [
+      "Permanent Windows 11-themed static Desktop Homescreen Tasks & Notes widget (immune to Win+D)",
+      "Configurable Desktop Layer (behind windows) or Always on Top mode",
+      "Locked (static) vs. Unlocked (draggable) placement with multi-monitor clamping and Reset Position",
+      "Windows 11 Auto / Dark / Light themes, configurable opacity (75/85/95/100%), and Compact/Medium/Large sizes",
+      "Wrapped multi-line note rows with direct interactive checkboxes and Pending Only / Show Completed filter",
+      "Standalone resizable Sidebar Dashboard (Tasks with always-visible top input + scrollable Settings tab)",
+      "System Tray icon with quick Dashboard, Homescreen Widget, Settings, and Exit controls",
+      "Automatic one-time task migration from legacy NetSpeedTaskbar v1.6.0 todos.tsv"
+    ],
+    "modules": [
+      "AppController",
+      "ConfigManager",
+      "TodoStore",
+      "DesktopNotesWidget",
+      "DashboardWindow"
+    ]
+  },
+  "testing": {
+    "suites": 5,
+    "assertions": 76,
+    "runner": "tasknotes_tests.exe"
+  },
+  "versioning": {
+    "scheme": "semver",
+    "buildDirectoryPattern": "build/v{major}.{minor}.{patch}",
+    "syncedFiles": [
+      "resources/resource.h",
+      "CMakeLists.txt"
+    ]
+  },
+  "binaries": {
+    "gui": "TaskNotes.exe",
+    "tests": "tasknotes_tests.exe"
+  },
+  "scripts": {
+    "start": "run_latest.bat",
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1",
+    "build:test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1 -RunTests",
+    "build:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1 -DebugBuild -RunTests",
+    "bump:patch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Bump patch -RunTests",
+    "bump:minor": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Bump minor -RunTests",
+    "bump:major": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_release.ps1 -Bump major -RunTests",
+    "build:msvc": "scripts\\build_msvc.bat",
+    "test:cmake": "cmake --preset msvc-release && cmake --build --preset msvc-release && ctest --test-dir build/msvc-release -C Release --output-on-failure"
+  }
+}

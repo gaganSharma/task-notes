@@ -1,0 +1,92 @@
+#include "tasknotes/core/Platform.h"
+#include "tasknotes/todo/TodoStore.h"
+
+#include <iostream>
+#include <string>
+
+namespace {
+
+int gTodoFailures = 0;
+
+void ExpectTrue(bool cond, const char* name) {
+    if (!cond) {
+        std::cerr << "[FAIL] " << name << "\n";
+        ++gTodoFailures;
+    } else {
+        std::cout << "[PASS] " << name << "\n";
+    }
+}
+
+struct TempFileGuard {
+    std::wstring path;
+    ~TempFileGuard() {
+        if (!path.empty()) {
+            DeleteFileW(path.c_str());
+        }
+    }
+};
+
+std::wstring MakeTempPath(const wchar_t* tag) {
+    wchar_t dir[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, dir);
+    return std::wstring(dir) + L"tasknotes_test_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+           tag + L".tsv";
+}
+
+} // namespace
+
+int RunTodoTests() {
+    using namespace tasknotes::todo;
+    gTodoFailures = 0;
+
+    ExpectTrue(TodoStore::TrimWhitespace(L"  hello world \t\r\n ") == L"hello world",
+               "Todo_TrimWhitespace");
+
+    TempFileGuard storeFile{MakeTempPath(L"main")};
+    TodoStore     store(storeFile.path, L"");
+
+    ExpectTrue(store.AddTask(L"   \t\n  ") == 0, "Todo_RejectEmptyTask");
+    const uint64_t id1 = store.AddTask(L"First task");
+    const uint64_t id2 = store.AddTask(L"Second task (top)");
+    ExpectTrue(id1 != 0 && id2 != 0 && id2 > id1, "Todo_AssignsMonotonicIds");
+    ExpectTrue(store.Items().size() == 2, "Todo_CountIsTwo");
+    ExpectTrue(store.Items()[0].text == L"Second task (top)", "Todo_TopInsertOrdering");
+    ExpectTrue(store.PendingCount() == 2 && store.CompletedCount() == 0, "Todo_InitialCounts");
+
+    ExpectTrue(store.ToggleTask(id2), "Todo_ToggleExisting");
+    ExpectTrue(store.PendingCount() == 1 && store.CompletedCount() == 1, "Todo_CountsAfterToggle");
+    ExpectTrue(!store.ToggleTask(99999), "Todo_ToggleUnknownReturnsFalse");
+
+    const std::wstring longText(300, L'A');
+    const uint64_t     id3 = store.AddTask(longText + L"\twith\\escapes\nline");
+    ExpectTrue(id3 != 0, "Todo_LongEscapedTextAdded");
+
+    // Disk round-trip
+    TodoStore reloaded(storeFile.path, L"");
+    ExpectTrue(reloaded.Load(), "Todo_ReloadFromDisk");
+    ExpectTrue(reloaded.Items().size() == 3, "Todo_ReloadPreservesCount");
+    ExpectTrue(reloaded.Items()[0].text == longText + L"\twith\\escapes\nline",
+               "Todo_ReloadPreservesEscapesAndLength");
+    ExpectTrue(reloaded.Items()[1].completed, "Todo_ReloadPreservesCompleted");
+
+    ExpectTrue(reloaded.ClearCompleted() == 1, "Todo_ClearCompletedRemovesOne");
+    ExpectTrue(reloaded.DeleteTask(id1), "Todo_DeleteTaskRemovesItem");
+    ExpectTrue(reloaded.Items().size() == 1, "Todo_RemainingCountIsOne");
+
+    // One-time automatic migration from legacy NetSpeedTaskbar todos.tsv
+    TempFileGuard legacyFile{MakeTempPath(L"legacy")};
+    TempFileGuard migratedFile{MakeTempPath(L"migrated")};
+    {
+        TodoStore legacy(legacyFile.path, L"");
+        legacy.AddTask(L"Legacy note from NetSpeedTaskbar");
+    }
+    TodoStore migrated(migratedFile.path, legacyFile.path);
+    ExpectTrue(migrated.Load(), "Todo_AutoMigratesFromLegacyFile");
+    ExpectTrue(migrated.Items().size() == 1 &&
+                   migrated.Items()[0].text == L"Legacy note from NetSpeedTaskbar",
+               "Todo_MigratedContentMatches");
+    ExpectTrue(GetFileAttributesW(migratedFile.path.c_str()) != INVALID_FILE_ATTRIBUTES,
+               "Todo_MigrationPersistsNewFile");
+
+    return gTodoFailures;
+}

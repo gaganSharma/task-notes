@@ -1,0 +1,167 @@
+#include "tasknotes/core/Platform.h"
+#include "tasknotes/ui/DesktopNotesWidget.h"
+
+#include <cstdint>
+#include <iostream>
+#include <vector>
+
+namespace {
+
+int gNotesFailures = 0;
+
+void ExpectTrue(bool cond, const char* name) {
+    if (!cond) {
+        std::cerr << "[FAIL] " << name << "\n";
+        ++gNotesFailures;
+    } else {
+        std::cout << "[PASS] " << name << "\n";
+    }
+}
+
+struct DibSurface {
+    HDC       dc     = nullptr;
+    HBITMAP   bmp    = nullptr;
+    HGDIOBJ   oldBmp = nullptr;
+    uint32_t* pixels = nullptr;
+    int       width  = 0;
+    int       height = 0;
+
+    DibSurface(int w, int h) : width(w), height(h) {
+        dc = CreateCompatibleDC(nullptr);
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth       = w;
+        bmi.bmiHeader.biHeight      = -h;
+        bmi.bmiHeader.biPlanes      = 1;
+        bmi.bmiHeader.biBitCount    = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* bits                  = nullptr;
+        bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (bmp != nullptr) {
+            pixels = static_cast<uint32_t*>(bits);
+            oldBmp = SelectObject(dc, bmp);
+        }
+    }
+
+    ~DibSurface() {
+        if (dc != nullptr) {
+            if (oldBmp != nullptr) SelectObject(dc, oldBmp);
+            if (bmp != nullptr) DeleteObject(bmp);
+            DeleteDC(dc);
+        }
+    }
+
+    COLORREF PixelAt(int x, int y) const noexcept {
+        const uint32_t bgra = pixels[y * width + x];
+        return RGB((bgra >> 16) & 0xFF, (bgra >> 8) & 0xFF, bgra & 0xFF);
+    }
+};
+
+} // namespace
+
+int RunDesktopNotesTests() {
+    using namespace tasknotes::ui;
+    using namespace tasknotes::model;
+    using namespace tasknotes::todo;
+    gNotesFailures = 0;
+
+    // Effective theme resolution
+    ExpectTrue(DesktopNotesWidget::ResolveEffectiveTheme(WidgetThemeMode::Auto, SystemTheme::Light) ==
+                   SystemTheme::Light,
+               "DesktopNotes_ThemeAutoFollowsSystem");
+    ExpectTrue(DesktopNotesWidget::ResolveEffectiveTheme(WidgetThemeMode::Dark, SystemTheme::Light) ==
+                   SystemTheme::Dark,
+               "DesktopNotes_ThemeForcedDark");
+    ExpectTrue(DesktopNotesWidget::ResolveEffectiveTheme(WidgetThemeMode::Light, SystemTheme::Dark) ==
+                   SystemTheme::Light,
+               "DesktopNotes_ThemeForcedLight");
+
+    // Size presets & DPI scaling
+    const auto szCompact = DesktopNotesWidget::ComputeSizePx(WidgetSizePreset::Compact, 96);
+    const auto szMedium  = DesktopNotesWidget::ComputeSizePx(WidgetSizePreset::Medium, 96);
+    const auto szLarge   = DesktopNotesWidget::ComputeSizePx(WidgetSizePreset::Large, 96);
+    const auto szMed144  = DesktopNotesWidget::ComputeSizePx(WidgetSizePreset::Medium, 144);
+    ExpectTrue(szCompact.width < szMedium.width && szMedium.width < szLarge.width,
+               "DesktopNotes_SizePresetsIncrease");
+    ExpectTrue(szMed144.width == 450 && szMed144.height == 570, "DesktopNotes_150DpiScaling");
+
+    // Opacity mapping
+    ExpectTrue(DesktopNotesWidget::OpacityPercentToAlpha(100) == 255, "DesktopNotes_Opacity100");
+    ExpectTrue(DesktopNotesWidget::OpacityPercentToAlpha(75) == 191, "DesktopNotes_Opacity75");
+    ExpectTrue(DesktopNotesWidget::OpacityPercentToAlpha(10) == 191, "DesktopNotes_OpacityClampsMin");
+
+    // Default top-right homescreen anchoring & offscreen clamping
+    const RECT work{0, 0, 1920, 1040};
+    const RECT defRc = DesktopNotesWidget::ComputeWidgetRect(
+        tasknotes::constants::kUnsetWindowCoord,
+        tasknotes::constants::kUnsetWindowCoord,
+        WidgetSizePreset::Medium,
+        work,
+        96);
+    ExpectTrue(defRc.right == 1920 - 24 && defRc.top == 24, "DesktopNotes_DefaultTopRightAnchor");
+
+    const RECT clampedRc =
+        DesktopNotesWidget::ComputeWidgetRect(5000, -200, WidgetSizePreset::Medium, work, 96);
+    ExpectTrue(clampedRc.right <= work.right && clampedRc.top >= work.top,
+               "DesktopNotes_ClampsInsideWorkArea");
+
+    // Filtering Pending Only vs Show Completed
+    std::vector<TodoItem> items = {
+        {1, L"Finish Q4 architecture document and share with team", false},
+        {2, L"Completed item", true},
+        {3, L"Buy groceries", false},
+    };
+    const auto pendingOnly = DesktopNotesWidget::FilterItems(items, false);
+    const auto allItems    = DesktopNotesWidget::FilterItems(items, true);
+    ExpectTrue(pendingOnly.size() == 2, "DesktopNotes_FilterPendingOnly");
+    ExpectTrue(allItems.size() == 3, "DesktopNotes_FilterShowCompleted");
+
+    // Layout, row rects, and hit-testing
+    const auto layout = DesktopNotesWidget::ComputeLayout(300, 380, 96);
+    int        totalH = 0;
+    const auto rows   = DesktopNotesWidget::ComputeNoteRows(layout.listRect, pendingOnly, 0, 96, &totalH);
+    ExpectTrue(rows.size() == 2 && totalH > 0, "DesktopNotes_ComputesNoteRows");
+
+    const int openCx = (layout.openDashboardBtn.left + layout.openDashboardBtn.right) / 2;
+    const int openCy = (layout.openDashboardBtn.top + layout.openDashboardBtn.bottom) / 2;
+    ExpectTrue(DesktopNotesWidget::HitTest(openCx, openCy, layout, rows).action ==
+                   DesktopNotesAction::OpenDashboard,
+               "DesktopNotes_HitTestOpenDashboard");
+
+    const int rowCx = (rows[0].rowRect.left + rows[0].rowRect.right) / 2;
+    const int rowCy = (rows[0].rowRect.top + rows[0].rowRect.bottom) / 2;
+    const auto rowHit = DesktopNotesWidget::HitTest(rowCx, rowCy, layout, rows);
+    ExpectTrue(rowHit.action == DesktopNotesAction::ToggleItem && rowHit.itemId == 1,
+               "DesktopNotes_HitTestRowTogglesCorrectId");
+
+    // Headless 32-bit DIB rendering verification (Dark & Light Windows 11 palettes)
+    DesktopNotesWidget widget;
+    DesktopNotesViewModel vm{};
+    vm.items       = &items;
+    vm.systemTheme = SystemTheme::Dark;
+    vm.themeMode   = WidgetThemeMode::Auto;
+    vm.dpiScale    = 96;
+
+    DibSurface darkSurf(300, 380);
+    ExpectTrue(widget.PaintToDc(darkSurf.dc, 300, 380, vm), "DesktopNotes_PaintDarkDibSucceeds");
+    const auto darkPal = DesktopNotesWidget::GetPaletteForTheme(SystemTheme::Dark);
+    ExpectTrue(darkSurf.PixelAt(2, 2) == darkPal.background, "DesktopNotes_DarkBgMatchesPalette");
+
+    int nonBgPixels = 0;
+    for (int y = 0; y < 380; ++y) {
+        for (int x = 0; x < 300; ++x) {
+            if (darkSurf.PixelAt(x, y) != darkPal.background) {
+                ++nonBgPixels;
+            }
+        }
+    }
+    ExpectTrue(nonBgPixels > 5000, "DesktopNotes_DarkRendersCardsAndText");
+
+    vm.themeMode = WidgetThemeMode::Light;
+    DibSurface lightSurf(300, 380);
+    ExpectTrue(widget.PaintToDc(lightSurf.dc, 300, 380, vm), "DesktopNotes_PaintLightDibSucceeds");
+    const auto lightPal = DesktopNotesWidget::GetPaletteForTheme(SystemTheme::Light);
+    ExpectTrue(lightSurf.PixelAt(2, 2) == lightPal.background, "DesktopNotes_LightBgMatchesPalette");
+
+    return gNotesFailures;
+}
