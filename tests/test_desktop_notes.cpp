@@ -192,5 +192,28 @@ int RunDesktopNotesTests() {
     ExpectTrue(dragSurf.PixelAt(sbCx, sbCy) == darkPal.accent,
                "DesktopNotes_DraggingThumbUsesAccentColor");
 
+    // Bottom "New Note +" button layout, hit-testing, and hover accent paint
+    ExpectTrue(layout.newNoteBtn.top > layout.listRect.bottom &&
+                   layout.newNoteBtn.bottom <= 380 &&
+                   layout.newNoteBtn.right > layout.newNoteBtn.left,
+               "DesktopNotes_NewNoteButtonBelowList");
+    const int nnCx = (layout.newNoteBtn.left + layout.newNoteBtn.right) / 2;
+    const int nnCy = (layout.newNoteBtn.top + layout.newNoteBtn.bottom) / 2;
+    ExpectTrue(DesktopNotesWidget::HitTest(nnCx, nnCy, layout, manyRows).action ==
+                   DesktopNotesAction::CreateNewNote,
+               "DesktopNotes_HitTestNewNoteButton");
+
+    DesktopNotesViewModel newNoteHoverVm{};
+    newNoteHoverVm.items       = &items;
+    newNoteHoverVm.systemTheme = SystemTheme::Dark;
+    newNoteHoverVm.themeMode   = WidgetThemeMode::Dark;
+    newNoteHoverVm.dpiScale    = 96;
+    newNoteHoverVm.hovered     = {DesktopNotesAction::CreateNewNote, 0};
+    DibSurface nnSurf(300, 380);
+    ExpectTrue(widget.PaintToDc(nnSurf.dc, 300, 380, newNoteHoverVm),
+               "DesktopNotes_PaintNewNoteHoverSucceeds");
+    ExpectTrue(nnSurf.PixelAt(layout.newNoteBtn.left + 4, nnCy) == darkPal.accent,
+               "DesktopNotes_NewNoteHoverUsesAccentColor");
+
     return gNotesFailures;
 }

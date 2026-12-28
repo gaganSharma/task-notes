@@ -468,6 +468,22 @@ void AppController::OnDesktopNotesAction(ui::DesktopNotesAction action, uint64_t
         }
     } else if (action == ui::DesktopNotesAction::OpenDashboard) {
         OpenDashboard(model::DashboardTab::Tasks);
+    } else if (action == ui::DesktopNotesAction::CreateNewNote) {
+        dashboardWindow_.FlushNotesIfDirty();
+        const notes::NotePageMeta meta = notesStore_.CreatePage();
+        if (!notesSearchQuery_.empty()) {
+            notesSearchQuery_.clear();
+            dashboardWindow_.ClearNotesSearch();
+        }
+        config_.activeNotePageId = static_cast<uint32_t>(meta.id);
+        config_.dashboardTab     = model::DashboardTab::Notes;
+        SaveConfigIfDirty();
+        RebuildFilteredNotes();
+        dashboardWindow_.Show(BuildDashboardViewModel(), BuildDashboardBounds());
+        if (const auto loaded = notesStore_.LoadPage(meta.id)) {
+            dashboardWindow_.LoadNotePage(*loaded, true);
+        }
+        RefreshAllViews();
     }
 }
 
