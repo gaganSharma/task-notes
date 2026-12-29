@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(TaskNotes
-    VERSION 1.1.2
+    VERSION 1.3.0
     DESCRIPTION "Native Windows 11 Desktop Tasks & Notes Widget"
     LANGUAGES CXX
 )
@@ -19,6 +19,7 @@ add_library(tasknotes_core STATIC
     src/ui/DesktopNotesWidget.cpp
     src/ui/NotesEditorControl.cpp
     src/ui/NotesWorkspaceView.cpp
+    src/ui/ScratchpadView.cpp
     src/ui/DashboardWindow.cpp
     src/ui/ScrollHelper.cpp
 )
@@ -83,6 +84,7 @@ if(BUILD_TESTING)
         tests/test_todo.cpp
         tests/test_notes_store.cpp
         tests/test_notes_view.cpp
+        tests/test_scratchpad_view.cpp
         tests/test_scroll.cpp
         tests/test_config.cpp
         tests/test_desktop_notes.cpp

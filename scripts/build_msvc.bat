@@ -29,6 +29,7 @@ cl /nologo /std:c++17 /O2 /MT /EHsc /W4 ^
     src\ui\DesktopNotesWidget.cpp ^
     src\ui\NotesEditorControl.cpp ^
     src\ui\NotesWorkspaceView.cpp ^
+    src\ui\ScratchpadView.cpp ^
     src\ui\DashboardWindow.cpp ^
     src\ui\ScrollHelper.cpp ^
     "%OUT_DIR%\TaskNotes.res" ^

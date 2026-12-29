@@ -116,6 +116,9 @@ CommandOutcome AppController::ReduceTrayCommand(UINT                      comman
         case IDM_OPEN_DASHBOARD:
             out.openDashboard = true;
             break;
+        case IDM_OPEN_SCRATCHPAD:
+            out.openScratchpad = true;
+            break;
         case IDM_OPEN_NOTES:
             out.openNotes = true;
             break;
@@ -214,6 +217,7 @@ void AppController::ShowTrayContextMenu(int screenX, int screenY) {
     }
 
     AppendMenuW(menu, MF_STRING, IDM_OPEN_DASHBOARD, L"Open Tasks Dashboard");
+    AppendMenuW(menu, MF_STRING, IDM_OPEN_SCRATCHPAD, L"Open Scratchpad");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_NOTES, L"Open Notes (Notepad)");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Settings...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -271,19 +275,24 @@ ui::DashboardViewModel AppController::BuildDashboardViewModel() const noexcept {
     vm.dpiScale        = QueryDpiForWindow(dashboardWindow_.GetHwnd());
 
     const notes::NotePageMeta* activeMeta = notesStore_.FindMeta(config_.activeNotePageId);
-    vm.notes.pages                        = &filteredNotes_;
-    vm.notes.activePageId                 = (activeMeta != nullptr) ? activeMeta->id : 0;
-    vm.notes.activePagePinned             = (activeMeta != nullptr) ? activeMeta->pinned : false;
-    vm.notes.activeUpdatedUtc             = (activeMeta != nullptr) ? activeMeta->updatedUtc : 0;
-    vm.notes.canUndoDelete                = notesStore_.CanUndoDelete();
-    vm.notes.sidebarCollapsed             = config_.notesSidebarCollapsed;
-    vm.notes.wordWrap                     = config_.notesWordWrap;
-    vm.notes.autoSave                     = config_.notesAutoSave;
-    vm.notes.monospace                    = config_.notesMonospace;
-    vm.notes.fontSizePt                   = config_.notesFontSizePt;
-    vm.notes.systemTheme                  = systemTheme_;
-    vm.notes.dpiScale                     = vm.dpiScale;
-    vm.notes.searchQuery                  = notesSearchQuery_;
+    vm.notes.pages            = &filteredNotes_;
+    vm.notes.activePageId     = (activeMeta != nullptr) ? activeMeta->id : 0;
+    vm.notes.activePagePinned = (activeMeta != nullptr) ? activeMeta->pinned : false;
+    vm.notes.activeUpdatedUtc = (activeMeta != nullptr) ? activeMeta->updatedUtc : 0;
+    vm.notes.canUndoDelete    = notesStore_.CanUndoDelete();
+    vm.notes.wordWrap         = config_.notesWordWrap;
+    vm.notes.autoSave         = config_.notesAutoSave;
+    vm.notes.monospace        = config_.notesMonospace;
+    vm.notes.fontSizePt       = config_.notesFontSizePt;
+    vm.notes.systemTheme      = systemTheme_;
+    vm.notes.dpiScale         = vm.dpiScale;
+    vm.notes.searchQuery      = notesSearchQuery_;
+
+    vm.scratchpad.wordWrap    = config_.notesWordWrap;
+    vm.scratchpad.monospace   = config_.notesMonospace;
+    vm.scratchpad.fontSizePt  = config_.notesFontSizePt;
+    vm.scratchpad.systemTheme = systemTheme_;
+    vm.scratchpad.dpiScale    = vm.dpiScale;
     return vm;
 }
 
@@ -353,6 +362,7 @@ void AppController::OnNotesAction(ui::NotesAction action, uint64_t pageId) {
                 dashboardWindow_.ClearNotesSearch();
             }
             config_.activeNotePageId = static_cast<uint32_t>(meta.id);
+            config_.dashboardTab     = model::DashboardTab::Notes;
             SaveConfigIfDirty();
             RebuildFilteredNotes();
             RefreshAllViews();
@@ -371,6 +381,7 @@ void AppController::OnNotesAction(ui::NotesAction action, uint64_t pageId) {
                 dashboardWindow_.FlushNotesIfDirty();
             }
             config_.activeNotePageId = static_cast<uint32_t>(pageId);
+            config_.dashboardTab     = model::DashboardTab::Notes;
             SaveConfigIfDirty();
             EnsureActiveNoteLoaded(false);
             RefreshAllViews();
@@ -420,6 +431,7 @@ void AppController::OnNotesAction(ui::NotesAction action, uint64_t pageId) {
             const auto restoredId = notesStore_.UndoLastDelete();
             if (restoredId.has_value()) {
                 config_.activeNotePageId = static_cast<uint32_t>(*restoredId);
+                config_.dashboardTab     = model::DashboardTab::Notes;
                 SaveConfigIfDirty();
                 RebuildFilteredNotes();
                 EnsureActiveNoteLoaded(false);
@@ -429,16 +441,6 @@ void AppController::OnNotesAction(ui::NotesAction action, uint64_t pageId) {
         }
         case ui::NotesAction::SavePage:
             dashboardWindow_.FlushNotesIfDirty();
-            RefreshAllViews();
-            return;
-        case ui::NotesAction::ToggleSidebar:
-            config_.notesSidebarCollapsed = !config_.notesSidebarCollapsed;
-            SaveConfigIfDirty();
-            RefreshAllViews();
-            return;
-        case ui::NotesAction::ToggleWordWrap:
-            config_.notesWordWrap = !config_.notesWordWrap;
-            SaveConfigIfDirty();
             RefreshAllViews();
             return;
         default:
@@ -516,11 +518,19 @@ void AppController::OnDashboardAction(ui::DashboardAction action, uint64_t itemI
             config_.dashboardTab = model::DashboardTab::Tasks;
             changed              = true;
             break;
+        case ui::DashboardAction::SelectTabScratchpad:
+            dashboardWindow_.FlushNotesIfDirty();
+            config_.dashboardTab = model::DashboardTab::Scratchpad;
+            changed              = true;
+            break;
         case ui::DashboardAction::SelectTabNotes:
             config_.dashboardTab = model::DashboardTab::Notes;
             EnsureActiveNoteLoaded(false);
             changed = true;
             break;
+        case ui::DashboardAction::NotesNewPage:
+            OnNotesAction(ui::NotesAction::NewPage, 0);
+            return;
         case ui::DashboardAction::SelectTabSettings:
             dashboardWindow_.FlushNotesIfDirty();
             config_.dashboardTab = model::DashboardTab::Settings;
@@ -676,6 +686,10 @@ void AppController::OnTrayCommand(UINT commandId) {
     }
     if (out.openDashboard) {
         OpenDashboard(model::DashboardTab::Tasks);
+        return;
+    }
+    if (out.openScratchpad) {
+        OpenDashboard(model::DashboardTab::Scratchpad);
         return;
     }
     if (out.openNotes) {

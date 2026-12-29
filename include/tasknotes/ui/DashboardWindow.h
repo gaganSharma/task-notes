@@ -4,6 +4,7 @@
 #include "tasknotes/notes/NoteTypes.h"
 #include "tasknotes/todo/TodoStore.h"
 #include "tasknotes/ui/NotesWorkspaceView.h"
+#include "tasknotes/ui/ScratchpadView.h"
 #include "tasknotes/ui/ScrollHelper.h"
 
 #include <cstdint>
@@ -16,7 +17,9 @@ namespace tasknotes::ui {
 enum class DashboardAction {
     None = 0,
     SelectTabTasks,
+    SelectTabScratchpad,
     SelectTabNotes,
+    NotesNewPage,
     SelectTabSettings,
     TodoAcceptInput,
     TodoClearCompleted,
@@ -94,12 +97,15 @@ struct DashboardTodoRowRects {
 struct DashboardLayout {
     RECT sidebarRect      = {0, 0, 0, 0};
     RECT contentRect      = {0, 0, 0, 0};
-    RECT sidebarTitleRect = {0, 0, 0, 0};
-    RECT tabTasksBtn      = {0, 0, 0, 0};
-    RECT tabNotesBtn      = {0, 0, 0, 0};
-    RECT tabSettingsBtn   = {0, 0, 0, 0};
-    RECT todoClearBtn     = {0, 0, 0, 0};
-    RECT exitBtn          = {0, 0, 0, 0};
+    RECT sidebarTitleRect   = {0, 0, 0, 0};
+    RECT tabTasksBtn        = {0, 0, 0, 0};
+    RECT tabScratchpadBtn   = {0, 0, 0, 0};
+    RECT tabNotesBtn        = {0, 0, 0, 0};
+    RECT newNoteBtn         = {0, 0, 0, 0};
+    RECT sidebarNotesBounds = {0, 0, 0, 0};
+    RECT tabSettingsBtn     = {0, 0, 0, 0};
+    RECT todoClearBtn       = {0, 0, 0, 0};
+    RECT exitBtn            = {0, 0, 0, 0};
 
     RECT headerRect    = {0, 0, 0, 0};
     RECT notesBounds   = {0, 0, 0, 0};
@@ -177,6 +183,7 @@ struct DashboardViewModel {
     const std::vector<todo::TodoItem>* todos           = nullptr;
     size_t                             totalNotesCount = 0;
     NotesViewModel                     notes{};
+    ScratchpadViewModel                scratchpad{};
     model::UserConfiguration           config{};
     model::SystemTheme                 systemTheme     = model::SystemTheme::Dark;
     int                                dpiScale                  = constants::kBaseDpi;
@@ -284,6 +291,7 @@ private:
     DashboardLayout                    layout_{};
     std::vector<DashboardTodoRowRects> todoRows_{};
     NotesWorkspaceView                 notesView_{};
+    ScratchpadView                     scratchpadView_{};
     ScrollState                        todoScrollState_{};
     ScrollbarMetrics                   todoScrollbar_{};
     ScrollState                        settingsScrollState_{};

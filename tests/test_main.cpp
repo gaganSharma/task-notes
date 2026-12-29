@@ -7,6 +7,7 @@ int RunDashboardTests();
 int RunAppTests();
 int RunNotesStoreTests();
 int RunNotesViewTests();
+int RunScratchpadViewTests();
 int RunScrollTests();
 
 int main() {
@@ -18,6 +19,7 @@ int main() {
     failures += RunAppTests();
     failures += RunNotesStoreTests();
     failures += RunNotesViewTests();
+    failures += RunScratchpadViewTests();
     failures += RunScrollTests();
 
     if (failures == 0) {

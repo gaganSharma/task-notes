@@ -15,8 +15,7 @@ enum class EditorShortcut {
     None = 0,
     Save,
     NewPage,
-    FocusSearch,
-    ToggleSidebar
+    FocusSearch
 };
 
 // Reusable native Win32 plain-text Notepad editor control.

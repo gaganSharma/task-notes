@@ -1,32 +1,41 @@
 # TaskNotes — User Guide
 
-End-user manual for configuring and running **TaskNotes** (`v1.1.2`) on Windows 10 and Windows 11.
+End-user manual for configuring and running **TaskNotes** (`v1.3.0`) on Windows 10 and Windows 11.
 
 ---
 
 ## 1. Launching & System Tray
 
-Run `.\run_latest.bat` (or `build\v1.1.2\TaskNotes.exe` directly):
+Run `.\run_latest.bat` (or `build\v1.3.0\TaskNotes.exe` directly):
 - Launches the **Homescreen Tasks Notes** card cleanly at the top-right of your primary monitor (with a bottom **`New Note +`** button to create and open a new Notepad page directly).
 - Adds a compact **TaskNotes** icon to your Windows System Tray:
   - **Left-Click**: Opens the **Tasks, Notes & Settings Dashboard**.
-  - **Right-Click**: Quick access to **Open Tasks Dashboard**, **Open Notes (Notepad)**, **Settings...**, **Show Homescreen Widget**, **Lock Widget Position**, **Reset Widget Position**, and **Exit TaskNotes**.
+  - **Right-Click**: Quick access to **Open Tasks Dashboard**, **Open Scratchpad**, **Open Notes (Notepad)**, **Settings...**, **Show Homescreen Widget**, **Lock Widget Position**, **Reset Widget Position**, and **Exit TaskNotes**.
 - Closing the Dashboard (`×`) automatically saves any pending Notepad edits and hides the Dashboard while keeping the Homescreen Widget and System Tray icon running.
 
 ---
 
-## 2. Multi-Page Notepad (`Notes` Tab)
+## 2. Temporary Scratchpad (`Scratchpad`)
 
-Select **Notes** in the Dashboard sidebar (or right-click the Tray icon → **Open Notes (Notepad)**):
-- **Create & Retrieve Pages**: Click **`+ New Page`** (`Ctrl+N`) to create a page; click any page card in the left Pages list to retrieve and edit it immediately.
-- **Search Pages**: Type in **`Search pages...`** (`Ctrl+F`) to filter across titles, previews, and full page bodies (press `Esc` to clear, `Enter` to open top match).
-- **Save Workflow**: Edits auto-save after **1.5 seconds** of inactivity (toggleable to Manual Only in Settings), on **`Ctrl+S`** / **Save** button, on page/tab switch, and on hide or exit.
-- **Pin, Wrap & Distraction-Free Mode**: Pin favorite pages to the top (`★`), toggle line wrapping (`Wrap` / `Raw`), or collapse the Pages pane (`☰` / `Ctrl+\`).
-- **Safe Delete & Undo**: Deleted pages move to `.trash\` with a one-click **Page deleted — Undo** restore banner.
+A dedicated pageless writing tab for quick, disposable text that is **never saved permanently**:
+- **Pageless Canvas**: Click **`Scratchpad`** in the sidebar (or **Open Scratchpad** from the System Tray) to start typing immediately — no pages, titles, or files are created.
+- **In-Memory Only**: Content stays in RAM while switching tabs or hiding the Dashboard (`×`) to the System Tray, and is discarded automatically when you **Exit TaskNotes** or click **`Clear`**. Nothing is written to disk or the Windows Registry.
+- **Shared Editor Preferences**: Automatically follows your **Notepad Word Wrap**, **Editor Font**, **Font Size**, and **Windows 11 Theme** settings, with multi-level Undo/Redo (`Ctrl+Z`/`Ctrl+Y`) and live `Ln / Col / words / chars` stats.
 
 ---
 
-## 3. Dashboard → Settings Reference
+## 3. Multi-Page Notepad & Unified Sidebar (`Notes`)
+
+Pages are merged directly into the left Application Sidebar (accessible from any tab):
+- **Create & Retrieve Pages**: Click the inline **`+`** button next to **`Notes`** (`Ctrl+N`), or click **`New Note +`** on the Desktop Homescreen Widget, to create a page; click any page card in the unified sidebar to open it immediately.
+- **Search Pages**: Type in **`Search pages...`** (`Ctrl+F`) to filter across titles, previews, and full page bodies (`Esc` to clear, `Enter` to open top match).
+- **Minimalist Text Page Header**: Only the **Title input field** and **Star (`★`)** pin toggle appear above the Notepad canvas; Word Wrap, Font Family, Font Size, and Auto-Save are configured under **Settings**.
+- **Save Workflow**: Edits auto-save after **1.5 seconds** of inactivity (toggleable to Manual Only in Settings), on **`Ctrl+S`**, on page/tab switch, and on hide or exit.
+- **Safe Delete & Undo**: Hover any page in the sidebar and click **`×`** to move it to `.trash\`, with a one-click **Page deleted — Undo** restore banner.
+
+---
+
+## 4. Dashboard → Settings Reference
 
 Open the Dashboard and select **Settings** in the bottom-left sidebar (scroll with the mouse wheel to view all 11 cards):
 
@@ -46,7 +55,7 @@ Open the Dashboard and select **Settings** in the bottom-left sidebar (scroll wi
 
 ---
 
-## 4. Storage & Registry Reference
+## 5. Storage & Registry Reference
 
 - **Preferences**: Stored as `REG_DWORD` values under `HKCU\Software\TaskNotes` (`WidgetEnabled`, `WidgetTheme`, `WidgetLocked`, `WidgetTopmost`, `WidgetOpacityPct`, `WidgetSize`, `WidgetShowCompleted`, `WidgetPosX`, `WidgetPosY`, `DashboardTab`, `DashboardX`, `DashboardY`, `DashboardWidth`, `DashboardHeight`, `ActiveNotePageId`, `NotesWordWrap`, `NotesAutoSave`, `NotesMonospace`, `NotesFontSizePt`, `NotesSidebarCollapsed`).
 - **Tasks File**: Saved as escaped UTF-8 TSV at `%LOCALAPPDATA%\TaskNotes\todos.tsv` (automatically migrated from `%LOCALAPPDATA%\NetSpeedTaskbar\todos.tsv` on first run if present).
