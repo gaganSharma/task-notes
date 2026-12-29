@@ -17,6 +17,7 @@ namespace tasknotes::app {
 struct CommandOutcome {
     bool configChanged   = false;
     bool openDashboard   = false;
+    bool openScratchpad  = false;
     bool openNotes       = false;
     bool openSettings    = false;
     bool resetWidgetPos  = false;

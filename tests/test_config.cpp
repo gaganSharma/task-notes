@@ -69,6 +69,11 @@ int RunConfigTests() {
     ExpectTrue(cleanNotesCfg.notesFontSizePt == tasknotes::constants::kMaxNotesFontPt,
                "Config_SanitizeMaxNotesFontPt");
 
+    UserConfiguration scratchpadTabCfg{};
+    scratchpadTabCfg.dashboardTab = DashboardTab::Scratchpad;
+    ExpectTrue(ConfigManager::Sanitize(scratchpadTabCfg).dashboardTab == DashboardTab::Scratchpad,
+               "Config_PreservesScratchpadTab");
+
     // Equals diff detection
     UserConfiguration a{};
     UserConfiguration b{};

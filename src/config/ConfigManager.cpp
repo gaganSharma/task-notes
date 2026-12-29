@@ -58,7 +58,8 @@ model::UserConfiguration ConfigManager::Sanitize(const model::UserConfiguration&
 
     if (clean.dashboardTab != model::DashboardTab::Tasks &&
         clean.dashboardTab != model::DashboardTab::Settings &&
-        clean.dashboardTab != model::DashboardTab::Notes) {
+        clean.dashboardTab != model::DashboardTab::Notes &&
+        clean.dashboardTab != model::DashboardTab::Scratchpad) {
         clean.dashboardTab = model::DashboardTab::Tasks;
     }
 

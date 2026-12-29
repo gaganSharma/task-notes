@@ -44,6 +44,9 @@ int RunAppTests() {
     auto rNotes = AppController::ReduceTrayCommand(IDM_OPEN_NOTES, cfg);
     ExpectTrue(rNotes.openNotes && !rNotes.configChanged, "App_OpenNotes");
 
+    auto rScratchpad = AppController::ReduceTrayCommand(IDM_OPEN_SCRATCHPAD, cfg);
+    ExpectTrue(rScratchpad.openScratchpad && !rScratchpad.configChanged, "App_OpenScratchpad");
+
     auto r5 = AppController::ReduceTrayCommand(IDM_EXIT, cfg);
     ExpectTrue(r5.requestExit, "App_ExitCommand");
 

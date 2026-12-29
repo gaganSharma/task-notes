@@ -467,10 +467,6 @@ LRESULT NotesEditorControl::HandleSubclassMessage(HWND   hwnd,
                 if (onShortcut_) onShortcut_(EditorShortcut::FocusSearch);
                 return 0;
             }
-            if (wParam == VK_OEM_5) { // Ctrl+\ toggles pages sidebar
-                if (onShortcut_) onShortcut_(EditorShortcut::ToggleSidebar);
-                return 0;
-            }
             if (wParam == 'A' && !usingRichEdit_) {
                 SendMessageW(hwnd, EM_SETSEL, 0, -1);
                 return 0;
@@ -482,8 +478,7 @@ LRESULT NotesEditorControl::HandleSubclassMessage(HWND   hwnd,
         }
     } else if (msg == WM_CHAR) {
         // Swallow control characters for handled shortcuts to avoid system beep
-        if (wParam == 0x13 || wParam == 0x0E || wParam == 0x06 || wParam == 0x1C ||
-            wParam == VK_TAB) {
+        if (wParam == 0x13 || wParam == 0x0E || wParam == 0x06 || wParam == VK_TAB) {
             return 0;
         }
         if (!usingRichEdit_ && wParam == 0x01) {

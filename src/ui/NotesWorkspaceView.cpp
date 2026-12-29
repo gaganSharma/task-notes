@@ -12,11 +12,9 @@ namespace tasknotes::ui {
 
 namespace {
 
-constexpr int kBasePagesPaneW    = 196;
-constexpr int kBasePageRowH      = 54;
-constexpr int kMaxTitleChars     = 120;
-constexpr int kMaxSearchChars    = 128;
-constexpr int kAutoCollapseMinW  = 430;
+constexpr int kBasePageRowH   = 46;
+constexpr int kMaxTitleChars  = 120;
+constexpr int kMaxSearchChars = 128;
 
 int ScaleByDpi(int baseValue, int dpi) noexcept {
     const int effectiveDpi = (dpi > 0) ? dpi : constants::kBaseDpi;
@@ -140,7 +138,8 @@ void NotesWorkspaceView::Shutdown() noexcept {
     CancelAutoSaveTimer();
     StopPagesScrollTimer();
     EndPagesScrollbarDrag();
-    visible_ = false;
+    showSidebarPages_ = false;
+    showEditor_       = false;
     editorCtrl_.Shutdown();
 
     if (searchEditHwnd_ != nullptr && IsWindow(searchEditHwnd_)) {
@@ -176,7 +175,7 @@ NotesPalette NotesWorkspaceView::GetPaletteForTheme(model::SystemTheme theme) no
     if (theme == model::SystemTheme::Light) {
         NotesPalette p{};
         p.background    = RGB(246, 247, 249);
-        p.paneBg        = RGB(240, 242, 246);
+        p.paneBg        = RGB(238, 240, 244); // Matches DashboardWindow sidebarBackground
         p.cardBg        = RGB(255, 255, 255);
         p.cardBorder    = RGB(220, 224, 230);
         p.inputBg       = RGB(255, 255, 255);
@@ -187,8 +186,6 @@ NotesPalette NotesWorkspaceView::GetPaletteForTheme(model::SystemTheme theme) no
         p.buttonHover   = RGB(222, 227, 234);
         p.buttonActive  = RGB(0, 103, 192);
         p.activeText    = RGB(255, 255, 255);
-        p.saveBg        = RGB(16, 124, 65);
-        p.saveHover     = RGB(24, 152, 82);
         p.dangerHover   = RGB(196, 43, 28);
         p.pinColor      = RGB(194, 134, 0);
         p.unsavedColor  = RGB(194, 120, 0);
@@ -197,7 +194,7 @@ NotesPalette NotesWorkspaceView::GetPaletteForTheme(model::SystemTheme theme) no
 
     NotesPalette p{};
     p.background    = RGB(32, 32, 34);
-    p.paneBg        = RGB(28, 28, 30);
+    p.paneBg        = RGB(24, 24, 26); // Matches DashboardWindow sidebarBackground
     p.cardBg        = RGB(43, 43, 46);
     p.cardBorder    = RGB(60, 60, 66);
     p.inputBg       = RGB(38, 38, 42);
@@ -208,142 +205,101 @@ NotesPalette NotesWorkspaceView::GetPaletteForTheme(model::SystemTheme theme) no
     p.buttonHover   = RGB(68, 68, 74);
     p.buttonActive  = RGB(0, 103, 192);
     p.activeText    = RGB(255, 255, 255);
-    p.saveBg        = RGB(16, 124, 65);
-    p.saveHover     = RGB(24, 152, 82);
     p.dangerHover   = RGB(180, 48, 48);
     p.pinColor      = RGB(245, 196, 66);
     p.unsavedColor  = RGB(245, 185, 66);
     return p;
 }
 
-NotesLayout NotesWorkspaceView::ComputeLayout(const RECT& bounds,
+NotesLayout NotesWorkspaceView::ComputeLayout(const RECT& sidebarBounds,
+                                              const RECT& editorBounds,
                                               int         dpi,
-                                              bool        sidebarCollapsed,
                                               bool        hasActivePage,
                                               bool        canUndoDelete,
                                               bool        hasSearchQuery) noexcept {
     NotesLayout layout{};
-    const int   totalW = bounds.right - bounds.left;
-    const int   totalH = bounds.bottom - bounds.top;
-    if (totalW <= 0 || totalH <= 0) {
-        return layout;
-    }
 
-    const int gap = ScaleByDpi(10, dpi);
-    const int pad = ScaleByDpi(8, dpi);
+    // 1. Unified Application Sidebar — Pages navigation section
+    const int sideW = sidebarBounds.right - sidebarBounds.left;
+    const int sideH = sidebarBounds.bottom - sidebarBounds.top;
+    if (sideW >= ScaleByDpi(80, dpi) && sideH >= ScaleByDpi(72, dpi)) {
+        layout.pagesVisible  = true;
+        layout.pagesPaneRect = sidebarBounds;
 
-    // Automatically collapse pages list when horizontal space is tight
-    const bool showPages  = !sidebarCollapsed && (totalW >= ScaleByDpi(kAutoCollapseMinW, dpi));
-    layout.sidebarVisible = showPages;
+        const int pL = sidebarBounds.left;
+        const int pR = sidebarBounds.right;
+        int       py = sidebarBounds.top;
 
-    int editorLeft = bounds.left;
-    if (showPages) {
-        const int maxPaneW  = std::max(ScaleByDpi(140, dpi), (totalW * 36) / 100);
-        const int paneW     = std::min(ScaleByDpi(kBasePagesPaneW, dpi), maxPaneW);
-        layout.pagesPaneRect = {bounds.left, bounds.top, bounds.left + paneW, bounds.bottom};
-        editorLeft           = layout.pagesPaneRect.right + gap;
-
-        const int pL = layout.pagesPaneRect.left + pad;
-        const int pR = std::max<int>(pL + 40, layout.pagesPaneRect.right - pad);
-        int       py = layout.pagesPaneRect.top + pad;
-
-        const int newBtnH = ScaleByDpi(30, dpi);
-        layout.newPageBtn = {pL, py, pR, py + newBtnH};
-        py += newBtnH + ScaleByDpi(8, dpi);
-
-        const int searchH    = ScaleByDpi(28, dpi);
+        const int searchH    = ScaleByDpi(26, dpi);
         layout.searchBoxRect = {pL, py, pR, py + searchH};
         const int editPadX   = ScaleByDpi(7, dpi);
-        const int editPadY   = ScaleByDpi(5, dpi);
+        const int editPadY   = ScaleByDpi(4, dpi);
         int       editRight  = pR - editPadX;
         if (hasSearchQuery) {
-            const int clrSz       = ScaleByDpi(20, dpi);
+            const int clrSz       = ScaleByDpi(18, dpi);
             layout.clearSearchBtn = {pR - clrSz - ScaleByDpi(3, dpi),
                                      py + (searchH - clrSz) / 2,
                                      pR - ScaleByDpi(3, dpi),
                                      py + (searchH - clrSz) / 2 + clrSz};
-            editRight             = std::max<int>(pL + editPadX + 20, layout.clearSearchBtn.left - 4);
+            editRight             = std::max<int>(pL + editPadX + 16, layout.clearSearchBtn.left - 4);
         }
         layout.searchEditRect = {pL + editPadX, py + editPadY, editRight, py + searchH - editPadY};
-        py += searchH + ScaleByDpi(8, dpi);
+        py += searchH + ScaleByDpi(6, dpi);
 
-        int listBottom = layout.pagesPaneRect.bottom - pad;
+        int listBottom = sidebarBounds.bottom;
         if (canUndoDelete) {
-            const int bannerH       = ScaleByDpi(26, dpi);
+            const int bannerH       = ScaleByDpi(24, dpi);
             layout.undoDeleteBanner = {pL, listBottom - bannerH, pR, listBottom};
             listBottom              = layout.undoDeleteBanner.top - ScaleByDpi(6, dpi);
         }
 
-        layout.pagesListRect = {pL, py, pR, std::max<int>(py + ScaleByDpi(40, dpi), listBottom)};
-    }
-
-    // Right Notepad editor pane
-    layout.editorPaneRect = {editorLeft, bounds.top, bounds.right, bounds.bottom};
-    const int eL          = layout.editorPaneRect.left;
-    const int eR          = std::max<int>(eL + 100, layout.editorPaneRect.right);
-    int       ey          = layout.editorPaneRect.top;
-
-    // Editor toolbar: [≡] [Title Edit ...] [★] [Wrap] [Save] [×]
-    const int barH     = ScaleByDpi(32, dpi);
-    const int btnGap   = ScaleByDpi(6, dpi);
-    const int toggleW  = ScaleByDpi(30, dpi);
-    const int pinW     = ScaleByDpi(30, dpi);
-    const int wrapW    = ScaleByDpi(48, dpi);
-    const int saveW    = ScaleByDpi(52, dpi);
-    const int delW     = ScaleByDpi(28, dpi);
-
-    layout.toggleSidebarBtn = {eL, ey, eL + toggleW, ey + barH};
-
-    if (hasActivePage) {
-        int rx                 = eR;
-        layout.deleteActiveBtn = {rx - delW, ey, rx, ey + barH};
-        rx                     = layout.deleteActiveBtn.left - btnGap;
-
-        layout.saveBtn = {rx - saveW, ey, rx, ey + barH};
-        rx             = layout.saveBtn.left - btnGap;
-
-        layout.wrapBtn = {rx - wrapW, ey, rx, ey + barH};
-        rx             = layout.wrapBtn.left - btnGap;
-
-        layout.pinBtn = {rx - pinW, ey, rx, ey + barH};
-        rx            = layout.pinBtn.left - btnGap;
-
-        const int titleLeft = layout.toggleSidebarBtn.right + btnGap;
-        layout.titleBoxRect = {titleLeft, ey, std::max<int>(titleLeft + 60, rx), ey + barH};
-
-        const int tPadX      = ScaleByDpi(8, dpi);
-        const int tPadY      = ScaleByDpi(6, dpi);
-        layout.titleEditRect = {layout.titleBoxRect.left + tPadX,
-                                layout.titleBoxRect.top + tPadY,
-                                std::max<int>(layout.titleBoxRect.left + tPadX + 20,
-                                              layout.titleBoxRect.right - tPadX),
-                                layout.titleBoxRect.bottom - tPadY};
+        layout.pagesListRect = {pL, py, pR, std::max<int>(py + ScaleByDpi(24, dpi), listBottom)};
     } else {
-        // When sidebar is collapsed and no page exists, offer "+ New Page" in top bar
-        if (!showPages) {
-            const int newW    = ScaleByDpi(108, dpi);
-            layout.newPageBtn = {layout.toggleSidebarBtn.right + btnGap,
-                                 ey,
-                                 std::min<int>(eR, layout.toggleSidebarBtn.right + btnGap + newW),
-                                 ey + barH};
-        }
+        layout.pagesVisible = false;
     }
 
-    ey += barH + ScaleByDpi(8, dpi);
+    // 2. Right Text Page editor pane — minimalist header (Title input + Star button ONLY)
+    const int edW = editorBounds.right - editorBounds.left;
+    const int edH = editorBounds.bottom - editorBounds.top;
+    if (edW > 0 && edH > 0) {
+        layout.editorPaneRect = editorBounds;
+        const int eL          = editorBounds.left;
+        const int eR          = std::max<int>(eL + 100, editorBounds.right);
+        int       ey          = editorBounds.top;
 
-    const int statusH    = ScaleByDpi(22, dpi);
-    layout.statusBarRect = {eL, std::max<int>(ey + 20, bounds.bottom - statusH), eR, bounds.bottom};
+        const int barH   = ScaleByDpi(32, dpi);
+        const int btnGap = ScaleByDpi(6, dpi);
+        const int pinW   = ScaleByDpi(32, dpi);
 
-    const int edBottom   = std::max<int>(ey + ScaleByDpi(48, dpi), layout.statusBarRect.top - ScaleByDpi(6, dpi));
-    layout.editorBoxRect = {eL, ey, eR, edBottom};
+        if (hasActivePage) {
+            layout.pinBtn       = {eR - pinW, ey, eR, ey + barH};
+            layout.titleBoxRect = {eL, ey, std::max<int>(eL + 60, layout.pinBtn.left - btnGap), ey + barH};
 
-    const int inset       = ScaleByDpi(2, dpi);
-    layout.editorCtrlRect = {layout.editorBoxRect.left + inset,
-                             layout.editorBoxRect.top + inset,
-                             std::max<int>(layout.editorBoxRect.left + inset + 20,
-                                           layout.editorBoxRect.right - inset),
-                             std::max<int>(layout.editorBoxRect.top + inset + 20,
-                                           layout.editorBoxRect.bottom - inset)};
+            const int tPadX      = ScaleByDpi(8, dpi);
+            const int tPadY      = ScaleByDpi(6, dpi);
+            layout.titleEditRect = {layout.titleBoxRect.left + tPadX,
+                                    layout.titleBoxRect.top + tPadY,
+                                    std::max<int>(layout.titleBoxRect.left + tPadX + 20,
+                                                  layout.titleBoxRect.right - tPadX),
+                                    layout.titleBoxRect.bottom - tPadY};
+            ey += barH + ScaleByDpi(8, dpi);
+        }
+
+        const int statusH    = ScaleByDpi(22, dpi);
+        layout.statusBarRect = {eL, std::max<int>(ey + 20, editorBounds.bottom - statusH), eR, editorBounds.bottom};
+
+        const int edBottom   = std::max<int>(ey + ScaleByDpi(48, dpi), layout.statusBarRect.top - ScaleByDpi(6, dpi));
+        layout.editorBoxRect = {eL, ey, eR, edBottom};
+
+        const int inset       = ScaleByDpi(2, dpi);
+        layout.editorCtrlRect = {layout.editorBoxRect.left + inset,
+                                 layout.editorBoxRect.top + inset,
+                                 std::max<int>(layout.editorBoxRect.left + inset + 20,
+                                               layout.editorBoxRect.right - inset),
+                                 std::max<int>(layout.editorBoxRect.top + inset + 20,
+                                               layout.editorBoxRect.bottom - inset)};
+    }
+
     return layout;
 }
 
@@ -359,12 +315,11 @@ std::vector<NotesPageRowRects> NotesWorkspaceView::ComputePageRows(
     }
 
     const int rowH      = ScaleByDpi(kBasePageRowH, dpi);
-    const int gapY      = ScaleByDpi(5, dpi);
+    const int gapY      = ScaleByDpi(4, dpi);
     const int scrollW   = ScrollHelper::TrackHitWidthPx(dpi) + ScaleByDpi(2, dpi);
-    const int padX      = ScaleByDpi(8, dpi);
-    const int padY      = ScaleByDpi(5, dpi);
+    const int padX      = ScaleByDpi(7, dpi);
+    const int padY      = ScaleByDpi(4, dpi);
     const int delSize   = ScaleByDpi(18, dpi);
-    const int timeW     = ScaleByDpi(54, dpi);
     const int totalH    = static_cast<int>(pages.size()) * (rowH + gapY) - gapY;
     const int maxScroll = std::max(0, totalH - listH);
     const int clamped   = std::clamp(scrollOffset, 0, maxScroll);
@@ -381,22 +336,21 @@ std::vector<NotesPageRowRects> NotesWorkspaceView::ComputePageRows(
 
         NotesPageRowRects r{};
         r.pageId  = p.id;
-        r.rowRect = {listRect.left, rowTop, listRect.right - scrollW, rowBottom};
+        r.rowRect = {listRect.left, rowTop, std::max<int>(listRect.left + 40, listRect.right - scrollW), rowBottom};
 
         const int innerL = r.rowRect.left + padX;
         const int innerR = r.rowRect.right - padX;
-        const int line1B = rowTop + padY + ScaleByDpi(18, dpi);
+        const int line1B = rowTop + padY + ScaleByDpi(17, dpi);
 
         r.deleteBtn   = {r.rowRect.right - delSize - ScaleByDpi(4, dpi),
                          rowTop + ScaleByDpi(4, dpi),
                          r.rowRect.right - ScaleByDpi(4, dpi),
                          rowTop + ScaleByDpi(4, dpi) + delSize};
-        r.timeRect    = {std::max<int>(innerL + 40, innerR - timeW), rowTop + padY, innerR, line1B};
-        r.titleRect   = {innerL, rowTop + padY, std::max<int>(innerL + 30, r.timeRect.left - 4), line1B};
+        r.titleRect   = {innerL, rowTop + padY, innerR, line1B};
         r.previewRect = {innerL,
-                         line1B + ScaleByDpi(2, dpi),
+                         line1B + ScaleByDpi(1, dpi),
                          innerR,
-                         std::max<int>(line1B + ScaleByDpi(14, dpi), rowBottom - padY)};
+                         std::max<int>(line1B + ScaleByDpi(13, dpi), rowBottom - padY)};
         rows.push_back(r);
     }
     return rows;
@@ -406,16 +360,12 @@ NotesHitResult NotesWorkspaceView::HitTest(int                                  
                                            int                                   y,
                                            const NotesLayout&                    layout,
                                            const std::vector<NotesPageRowRects>& pageRows,
+                                           bool                                  showSidebarPages,
+                                           bool                                  showEditor,
                                            bool                                  hasActivePage,
                                            bool                                  canUndoDelete,
                                            bool                                  hasSearchQuery) noexcept {
-    if (PointInRect(x, y, layout.toggleSidebarBtn)) {
-        return {NotesAction::ToggleSidebar, 0};
-    }
-    if (PointInRect(x, y, layout.newPageBtn)) {
-        return {NotesAction::NewPage, 0};
-    }
-    if (layout.sidebarVisible) {
+    if (showSidebarPages && layout.pagesVisible) {
         if (hasSearchQuery && PointInRect(x, y, layout.clearSearchBtn)) {
             return {NotesAction::ClearSearch, 0};
         }
@@ -434,18 +384,9 @@ NotesHitResult NotesWorkspaceView::HitTest(int                                  
         }
     }
 
-    if (hasActivePage) {
+    if (showEditor && hasActivePage) {
         if (PointInRect(x, y, layout.pinBtn)) {
             return {NotesAction::TogglePinPage, 0};
-        }
-        if (PointInRect(x, y, layout.wrapBtn)) {
-            return {NotesAction::ToggleWordWrap, 0};
-        }
-        if (PointInRect(x, y, layout.saveBtn)) {
-            return {NotesAction::SavePage, 0};
-        }
-        if (PointInRect(x, y, layout.deleteActiveBtn)) {
-            return {NotesAction::DeletePage, 0};
         }
     }
     return {};
@@ -511,7 +452,7 @@ void NotesWorkspaceView::LoadPageContent(const notes::NotePage& page, bool focus
     editorCtrl_.SetText(page.body);
     RefreshLiveStats();
 
-    if (visible_) {
+    if (showEditor_) {
         if (focusTitle && titleEditHwnd_ != nullptr && IsWindow(titleEditHwnd_)) {
             SetFocus(titleEditHwnd_);
             SendMessageW(titleEditHwnd_, EM_SETSEL, 0, -1);
@@ -535,25 +476,29 @@ void NotesWorkspaceView::ClearEditorContent() {
 }
 
 void NotesWorkspaceView::UpdateView(const NotesViewModel& viewModel,
-                                    const RECT&           bounds,
-                                    bool                  visible) {
-    const auto prevHover  = viewModel_.hovered;
-    const auto prevStats  = viewModel_.stats;
+                                    const RECT&           sidebarBounds,
+                                    const RECT&           editorBounds,
+                                    bool                  showSidebarPages,
+                                    bool                  showEditor) {
+    const auto prevHover = viewModel_.hovered;
+    const auto prevStats = viewModel_.stats;
 
-    if (!visible) {
+    if (!showSidebarPages) {
         StopPagesScrollTimer();
         EndPagesScrollbarDrag();
     }
 
     viewModel_                        = viewModel;
-    viewModel_.hovered                = visible ? prevHover : NotesHitResult{};
+    viewModel_.hovered                = (showSidebarPages || showEditor) ? prevHover : NotesHitResult{};
     viewModel_.pagesScroll            = pagesScroll_.offset;
     viewModel_.pagesScrollbarHovered  = pagesScroll_.hovered;
     viewModel_.pagesScrollbarDragging = pagesScroll_.dragging;
     viewModel_.dirty                  = dirty_;
     viewModel_.stats                  = (loadedPageId_ != 0) ? prevStats : notes::NoteTextStats{};
-    bounds_                           = bounds;
-    visible_                          = visible;
+    sidebarBounds_                    = sidebarBounds;
+    editorBounds_                     = editorBounds;
+    showSidebarPages_                 = showSidebarPages;
+    showEditor_                       = showEditor;
 
     const int dpi = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
     EnsureFonts(dpi);
@@ -572,7 +517,7 @@ int NotesWorkspaceView::ComputePagesTotalHeight(int dpi) const noexcept {
         return 0;
     }
     const int rowH = ScaleByDpi(kBasePageRowH, dpi);
-    const int gapY = ScaleByDpi(5, dpi);
+    const int gapY = ScaleByDpi(4, dpi);
     return static_cast<int>(viewModel_.pages->size()) * (rowH + gapY) - gapY;
 }
 
@@ -581,13 +526,13 @@ void NotesWorkspaceView::RecalculateLayout() {
     const bool hasActivePage  = (viewModel_.activePageId != 0);
     const bool hasSearchQuery = !viewModel_.searchQuery.empty();
 
-    layout_ = ComputeLayout(bounds_,
+    layout_ = ComputeLayout(sidebarBounds_,
+                            editorBounds_,
                             dpi,
-                            viewModel_.sidebarCollapsed,
                             hasActivePage,
                             viewModel_.canUndoDelete,
                             hasSearchQuery);
-    if (viewModel_.pages != nullptr && layout_.sidebarVisible) {
+    if (viewModel_.pages != nullptr && showSidebarPages_ && layout_.pagesVisible) {
         const int listH  = std::max<int>(1, layout_.pagesListRect.bottom - layout_.pagesListRect.top);
         const int totalH = ComputePagesTotalHeight(dpi);
         ScrollHelper::ClampState(pagesScroll_, listH, totalH);
@@ -609,8 +554,8 @@ void NotesWorkspaceView::RecalculateLayout() {
 }
 
 void NotesWorkspaceView::SyncChildControls() {
-    const bool showSearch = visible_ && layout_.sidebarVisible;
-    const bool showEditor = visible_ && (viewModel_.activePageId != 0);
+    const bool showSearch = showSidebarPages_ && layout_.pagesVisible;
+    const bool showEd     = showEditor_ && (viewModel_.activePageId != 0);
 
     if (searchEditHwnd_ != nullptr && IsWindow(searchEditHwnd_)) {
         if (!showSearch) {
@@ -642,7 +587,7 @@ void NotesWorkspaceView::SyncChildControls() {
     }
 
     if (titleEditHwnd_ != nullptr && IsWindow(titleEditHwnd_)) {
-        if (!showEditor) {
+        if (!showEd) {
             if (titleVisible_) {
                 ShowWindow(titleEditHwnd_, SW_HIDE);
                 titleVisible_ = false;
@@ -670,10 +615,10 @@ void NotesWorkspaceView::SyncChildControls() {
         }
     }
 
-    if (showEditor) {
+    if (showEd) {
         editorCtrl_.SetBounds(layout_.editorCtrlRect);
     }
-    editorCtrl_.SetVisible(showEditor);
+    editorCtrl_.SetVisible(showEd);
 }
 
 bool NotesWorkspaceView::FlushIfDirty() {
@@ -797,11 +742,6 @@ void NotesWorkspaceView::OnShortcut(EditorShortcut shortcut) {
             break;
         case EditorShortcut::FocusSearch:
             FocusSearch();
-            break;
-        case EditorShortcut::ToggleSidebar:
-            if (onAction_) {
-                onAction_(NotesAction::ToggleSidebar, 0);
-            }
             break;
         default:
             break;
@@ -928,7 +868,7 @@ bool NotesWorkspaceView::HandleCtlColorEdit(HDC dc, HWND editHwnd, HBRUSH& outBr
 }
 
 bool NotesWorkspaceView::HandleLButtonDown(int x, int y) {
-    if (!visible_ || !layout_.sidebarVisible) {
+    if (!showSidebarPages_ || !layout_.pagesVisible) {
         return false;
     }
     if (ScrollHelper::BeginDrag(pagesScroll_, x, y, pagesScrollbar_)) {
@@ -948,7 +888,7 @@ bool NotesWorkspaceView::HandleLButtonDown(int x, int y) {
 }
 
 bool NotesWorkspaceView::HandleMouseMove(int x, int y, WPARAM wParam) {
-    if (!visible_) {
+    if (!showSidebarPages_ && !showEditor_) {
         return false;
     }
     if (pagesScroll_.dragging) {
@@ -966,7 +906,8 @@ bool NotesWorkspaceView::HandleMouseMove(int x, int y, WPARAM wParam) {
     }
 
     const bool nextSbHover =
-        layout_.sidebarVisible && (ScrollHelper::HitTest(x, y, pagesScrollbar_) != ScrollbarHit::None);
+        showSidebarPages_ && layout_.pagesVisible &&
+        (ScrollHelper::HitTest(x, y, pagesScrollbar_) != ScrollbarHit::None);
     const NotesHitResult next =
         nextSbHover
             ? NotesHitResult{}
@@ -974,6 +915,8 @@ bool NotesWorkspaceView::HandleMouseMove(int x, int y, WPARAM wParam) {
                       y,
                       layout_,
                       pageRows_,
+                      showSidebarPages_,
+                      showEditor_,
                       viewModel_.activePageId != 0,
                       viewModel_.canUndoDelete,
                       !viewModel_.searchQuery.empty());
@@ -1012,7 +955,7 @@ void NotesWorkspaceView::HandleCaptureLost() {
 }
 
 bool NotesWorkspaceView::HandleMouseWheel(int x, int y, int rawWheelDelta) {
-    if (!visible_ || !layout_.sidebarVisible || !PointInRect(x, y, layout_.pagesListRect)) {
+    if (!showSidebarPages_ || !layout_.pagesVisible || !PointInRect(x, y, layout_.pagesListRect)) {
         return false;
     }
     if (pagesScroll_.dragging || viewModel_.pages == nullptr || viewModel_.pages->empty()) {
@@ -1042,7 +985,7 @@ bool NotesWorkspaceView::HandleMouseWheel(int x, int y, int rawWheelDelta) {
 }
 
 bool NotesWorkspaceView::HandleLButtonUp(int x, int y) {
-    if (!visible_) {
+    if (!showSidebarPages_ && !showEditor_) {
         return false;
     }
     if (pagesScroll_.dragging) {
@@ -1054,17 +997,13 @@ bool NotesWorkspaceView::HandleLButtonUp(int x, int y) {
                                        y,
                                        layout_,
                                        pageRows_,
+                                       showSidebarPages_,
+                                       showEditor_,
                                        viewModel_.activePageId != 0,
                                        viewModel_.canUndoDelete,
                                        !viewModel_.searchQuery.empty());
     if (hit.action == NotesAction::None) {
         return false;
-    }
-    if (hit.action == NotesAction::SavePage) {
-        if (!FlushIfDirty() && onAction_) {
-            onAction_(NotesAction::SavePage, loadedPageId_);
-        }
-        return true;
     }
     if (hit.action == NotesAction::ClearSearch) {
         ClearSearchInput();
@@ -1077,12 +1016,6 @@ bool NotesWorkspaceView::HandleLButtonUp(int x, int y) {
 }
 
 void NotesWorkspaceView::FocusSearch() {
-    if (!visible_) {
-        return;
-    }
-    if (!layout_.sidebarVisible && onAction_) {
-        onAction_(NotesAction::ToggleSidebar, 0);
-    }
     if (searchEditHwnd_ != nullptr && IsWindow(searchEditHwnd_) && searchVisible_) {
         SetFocus(searchEditHwnd_);
         SendMessageW(searchEditHwnd_, EM_SETSEL, 0, -1);
@@ -1090,7 +1023,7 @@ void NotesWorkspaceView::FocusSearch() {
 }
 
 void NotesWorkspaceView::FocusBody() {
-    if (visible_ && viewModel_.activePageId != 0) {
+    if (showEditor_ && viewModel_.activePageId != 0) {
         editorCtrl_.Focus();
     }
 }
@@ -1106,9 +1039,12 @@ void NotesWorkspaceView::ClearSearchInput() {
 }
 
 bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
-                                   const RECT&           bounds,
+                                   const RECT&           sidebarBounds,
+                                   const RECT&           editorBounds,
+                                   bool                  showSidebarPages,
+                                   bool                  showEditor,
                                    const NotesViewModel& viewModel) {
-    if (targetDc == nullptr || bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+    if (targetDc == nullptr || (!showSidebarPages && !showEditor)) {
         return false;
     }
 
@@ -1119,7 +1055,7 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
     const bool         hasActivePage = (viewModel.activePageId != 0);
     const bool         hasQuery      = !viewModel.searchQuery.empty();
     const NotesLayout  layout        = ComputeLayout(
-        bounds, dpi, viewModel.sidebarCollapsed, hasActivePage, viewModel.canUndoDelete, hasQuery);
+        sidebarBounds, editorBounds, dpi, hasActivePage, viewModel.canUndoDelete, hasQuery);
 
     const int btnRadius  = ScaleByDpi(6, dpi);
     const int cardRadius = ScaleByDpi(8, dpi);
@@ -1129,9 +1065,7 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
     auto drawBtn = [&](const RECT&    r,
                        const wchar_t* text,
                        NotesAction    act,
-                       bool           active    = false,
-                       bool           saveStyle = false,
-                       bool           danger    = false,
+                       bool           active     = false,
                        COLORREF       fgOverride = CLR_INVALID) {
         if (r.right <= r.left || r.bottom <= r.top) {
             return;
@@ -1139,13 +1073,7 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
         const bool hovered = (viewModel.hovered.action == act);
         COLORREF   fill    = pal.buttonBg;
         COLORREF   fg      = (fgOverride != CLR_INVALID) ? fgOverride : pal.textPrimary;
-        if (saveStyle) {
-            fill = hovered ? pal.saveHover : pal.saveBg;
-            fg   = RGB(255, 255, 255);
-        } else if (danger && hovered) {
-            fill = pal.dangerHover;
-            fg   = RGB(255, 255, 255);
-        } else if (active) {
+        if (active) {
             fill = pal.buttonActive;
             fg   = pal.activeText;
         } else if (hovered) {
@@ -1159,11 +1087,16 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
         DrawTextW(targetDc, text, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
 
-    // 1. Left Pages Sidebar Pane
-    if (layout.sidebarVisible) {
-        DrawRoundedBox(targetDc, layout.pagesPaneRect, cardRadius, pal.paneBg, pal.cardBorder);
-
-        drawBtn(layout.newPageBtn, L"+ New Page", NotesAction::NewPage, true);
+    // 1. Unified Application Sidebar — Pages Search & Scrollable List
+    if (showSidebarPages && layout.pagesVisible) {
+        // Subtle separator above the Pages section
+        HPEN    sepPen    = CreatePen(PS_SOLID, 1, pal.cardBorder);
+        HGDIOBJ oldSepPen = SelectObject(targetDc, sepPen);
+        const int sepY    = layout.pagesPaneRect.top - ScaleByDpi(5, dpi);
+        MoveToEx(targetDc, layout.pagesPaneRect.left, sepY, nullptr);
+        LineTo(targetDc, layout.pagesPaneRect.right, sepY);
+        SelectObject(targetDc, oldSepPen);
+        DeleteObject(sepPen);
 
         // Search input container + optional clear (×) button
         DrawRoundedBox(targetDc, layout.searchBoxRect, btnRadius, pal.inputBg, pal.cardBorder);
@@ -1189,12 +1122,12 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
                           layout.pagesListRect.bottom);
 
         if (viewModel.pages == nullptr || viewModel.pages->empty()) {
-            SelectObject(targetDc, smallFont_);
+            SelectObject(targetDc, tinyFont_);
             SetTextColor(targetDc, pal.textSecondary);
             RECT emptyRc = layout.pagesListRect;
-            emptyRc.top += ScaleByDpi(20, dpi);
+            emptyRc.top += ScaleByDpi(14, dpi);
             DrawTextW(targetDc,
-                      hasQuery ? L"No matching pages." : L"No pages yet.\nClick + New Page.",
+                      hasQuery ? L"No matching pages." : L"No pages yet.\nClick + to create one.",
                       -1,
                       &emptyRc,
                       DT_CENTER | DT_WORDBREAK);
@@ -1213,7 +1146,7 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
                     continue;
                 }
 
-                const bool isSelected = (meta->id == viewModel.activePageId);
+                const bool isSelected = showEditor && (meta->id == viewModel.activePageId);
                 const bool isHovered =
                     ((viewModel.hovered.action == NotesAction::SelectPage ||
                       viewModel.hovered.action == NotesAction::DeletePage) &&
@@ -1223,18 +1156,21 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
                 COLORREF border = isSelected ? pal.accent : (isHovered ? pal.cardBorder : pal.paneBg);
                 DrawRoundedBox(targetDc, row.rowRect, btnRadius, bg, border);
 
-                // Page title (with ★ prefix when pinned)
+                // Line 1: Page title (with ★ prefix when pinned; shifts left of × on hover)
                 SelectObject(targetDc, labelFont_);
                 SetTextColor(targetDc, pal.textPrimary);
                 std::wstring dispTitle = meta->pinned ? (L"\x2605 " + meta->title) : meta->title;
                 RECT         tRc       = row.titleRect;
+                if (isHovered) {
+                    tRc.right = std::max<int>(tRc.left + 20, row.deleteBtn.left - ScaleByDpi(4, dpi));
+                }
                 DrawTextW(targetDc,
                           dispTitle.c_str(),
                           -1,
                           &tRc,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-                // Hover delete button OR short timestamp
+                // Hover delete button (×)
                 if (isHovered) {
                     const bool delHover =
                         (viewModel.hovered.action == NotesAction::DeletePage &&
@@ -1248,35 +1184,34 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
                     SetTextColor(targetDc, delHover ? RGB(255, 255, 255) : pal.textSecondary);
                     RECT delRc = row.deleteBtn;
                     DrawTextW(targetDc, L"\x00D7", -1, &delRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                } else {
-                    SelectObject(targetDc, tinyFont_);
-                    SetTextColor(targetDc, pal.textSecondary);
-                    const std::wstring ts = notes::NotesStore::FormatTimestampLabel(meta->updatedUtc);
-                    RECT               tsRc = row.timeRect;
-                    DrawTextW(targetDc,
-                              ts.c_str(),
-                              -1,
-                              &tsRc,
-                              DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                 }
 
-                // 1-line body preview snippet
+                // Line 2: Compact timestamp + preview snippet
                 SelectObject(targetDc, tinyFont_);
                 SetTextColor(targetDc, pal.textSecondary);
-                const std::wstring snippet =
-                    meta->preview.empty() ? L"Empty page" : meta->preview;
+                const std::wstring ts = notes::NotesStore::FormatTimestampLabel(meta->updatedUtc);
+                std::wstring       subLine;
+                if (!ts.empty() && !meta->preview.empty()) {
+                    subLine = ts + L" \x00B7 " + meta->preview;
+                } else if (!meta->preview.empty()) {
+                    subLine = meta->preview;
+                } else if (!ts.empty()) {
+                    subLine = ts;
+                } else {
+                    subLine = L"Empty page";
+                }
                 RECT pRc = row.previewRect;
                 DrawTextW(targetDc,
-                          snippet.c_str(),
+                          subLine.c_str(),
                           -1,
                           &pRc,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             }
 
-            // Interactive Windows 11 Fluent expanding scrollbar when pages overflow listRect
-            const int rowH   = ScaleByDpi(kBasePageRowH, dpi);
-            const int gapY   = ScaleByDpi(5, dpi);
-            const int totalH = static_cast<int>(viewModel.pages->size()) * (rowH + gapY) - gapY;
+            // Interactive Windows 11 Fluent expanding scrollbar
+            const int  rowH       = ScaleByDpi(kBasePageRowH, dpi);
+            const int  gapY       = ScaleByDpi(4, dpi);
+            const int  totalH     = static_cast<int>(viewModel.pages->size()) * (rowH + gapY) - gapY;
             const bool sbExpanded = viewModel.pagesScrollbarHovered || viewModel.pagesScrollbarDragging;
             const ScrollbarMetrics sbMetrics = ScrollHelper::ComputeMetrics(
                 layout.pagesListRect, totalH, viewModel.pagesScroll, dpi, sbExpanded);
@@ -1309,101 +1244,75 @@ bool NotesWorkspaceView::PaintToDc(HDC                   targetDc,
         }
     }
 
-    // 2. Right Notepad Editor Toolbar & Canvas
-    drawBtn(layout.toggleSidebarBtn,
-            L"\x2630",
-            NotesAction::ToggleSidebar,
-            !layout.sidebarVisible);
+    // 2. Right Text Page Editor Pane — Minimalist Title Input + Star Button ONLY
+    if (showEditor && editorBounds.right > editorBounds.left && editorBounds.bottom > editorBounds.top) {
+        if (hasActivePage) {
+            DrawRoundedBox(targetDc, layout.titleBoxRect, btnRadius, pal.inputBg, pal.cardBorder);
+            drawBtn(layout.pinBtn,
+                    viewModel.activePagePinned ? L"\x2605" : L"\x2606",
+                    NotesAction::TogglePinPage,
+                    false,
+                    viewModel.activePagePinned ? pal.pinColor : pal.textSecondary);
 
-    if (hasActivePage) {
-        // Title box frame
-        DrawRoundedBox(targetDc, layout.titleBoxRect, btnRadius, pal.inputBg, pal.cardBorder);
-
-        drawBtn(layout.pinBtn,
-                viewModel.activePagePinned ? L"\x2605" : L"\x2606",
-                NotesAction::TogglePinPage,
-                false,
-                false,
-                false,
-                viewModel.activePagePinned ? pal.pinColor : pal.textSecondary);
-        drawBtn(layout.wrapBtn,
-                viewModel.wordWrap ? L"Wrap" : L"Raw",
-                NotesAction::ToggleWordWrap,
-                viewModel.wordWrap);
-        drawBtn(layout.saveBtn,
-                L"Save",
-                NotesAction::SavePage,
-                false,
-                viewModel.dirty);
-        drawBtn(layout.deleteActiveBtn,
-                L"\x00D7",
-                NotesAction::DeletePage,
-                false,
-                false,
-                true);
-
-        // Editor body border frame
-        DrawRoundedBox(targetDc,
-                       layout.editorBoxRect,
-                       cardRadius,
-                       pal.inputBg,
-                       viewModel.dirty ? pal.accent : pal.cardBorder);
-    } else {
-        if (!layout.sidebarVisible) {
-            drawBtn(layout.newPageBtn, L"+ New Page", NotesAction::NewPage, true);
+            DrawRoundedBox(targetDc,
+                           layout.editorBoxRect,
+                           cardRadius,
+                           pal.inputBg,
+                           viewModel.dirty ? pal.accent : pal.cardBorder);
+        } else {
+            DrawRoundedBox(targetDc, layout.editorBoxRect, cardRadius, pal.cardBg, pal.cardBorder);
+            SelectObject(targetDc, smallFont_);
+            SetTextColor(targetDc, pal.textSecondary);
+            RECT emptyEd = layout.editorBoxRect;
+            emptyEd.top += ScaleByDpi(48, dpi);
+            DrawTextW(targetDc,
+                      L"Select a page from the sidebar or click + (Ctrl+N)\nto start writing.",
+                      -1,
+                      &emptyEd,
+                      DT_CENTER | DT_WORDBREAK);
         }
-        DrawRoundedBox(targetDc, layout.editorBoxRect, cardRadius, pal.cardBg, pal.cardBorder);
-        SelectObject(targetDc, smallFont_);
-        SetTextColor(targetDc, pal.textSecondary);
-        RECT emptyEd = layout.editorBoxRect;
-        emptyEd.top += ScaleByDpi(48, dpi);
-        DrawTextW(targetDc,
-                  L"Select a saved page or click + New Page (Ctrl+N)\nto start writing in Notepad.",
-                  -1,
-                  &emptyEd,
-                  DT_CENTER | DT_WORDBREAK);
-    }
 
-    // 3. Bottom Status Bar (Save state + Line/Col/Words/Chars)
-    SelectObject(targetDc, tinyFont_);
-    if (hasActivePage) {
-        std::wstring saveStatus;
-        if (viewModel.dirty) {
-            SetTextColor(targetDc, pal.unsavedColor);
-            saveStatus = viewModel.autoSave ? L"\x25CF Unsaved (auto-saving...)"
-                                            : L"\x25CF Unsaved changes (Ctrl+S)";
+        // Bottom slim read-only status line (save status + caret stats)
+        SelectObject(targetDc, tinyFont_);
+        if (hasActivePage) {
+            std::wstring saveStatus;
+            if (viewModel.dirty) {
+                SetTextColor(targetDc, pal.unsavedColor);
+                saveStatus = viewModel.autoSave ? L"\x25CF Unsaved (auto-saving...)"
+                                                : L"\x25CF Unsaved changes (Ctrl+S)";
+            } else {
+                SetTextColor(targetDc, pal.textSecondary);
+                const std::wstring ts = notes::NotesStore::FormatTimestampLabel(viewModel.activeUpdatedUtc);
+                saveStatus = ts.empty() ? L"Saved" : (L"Saved \x00B7 " + ts);
+            }
+            RECT leftStatus = layout.statusBarRect;
+            DrawTextW(targetDc,
+                      saveStatus.c_str(),
+                      -1,
+                      &leftStatus,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            SetTextColor(targetDc, pal.textSecondary);
+            const std::wstring rightStatus =
+                L"Ln " + std::to_wstring(viewModel.stats.line) + L", Col " +
+                std::to_wstring(viewModel.stats.column) + L"  \x00B7  " +
+                std::to_wstring(viewModel.stats.wordCount) + L" words  \x00B7  " +
+                std::to_wstring(viewModel.stats.charCount) + L" chars";
+            RECT rightRc = layout.statusBarRect;
+            DrawTextW(targetDc,
+                      rightStatus.c_str(),
+                      -1,
+                      &rightRc,
+                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         } else {
             SetTextColor(targetDc, pal.textSecondary);
-            const std::wstring ts = notes::NotesStore::FormatTimestampLabel(viewModel.activeUpdatedUtc);
-            saveStatus = ts.empty() ? L"Saved" : (L"Saved \x00B7 " + ts);
+            RECT sRc = layout.statusBarRect;
+            DrawTextW(targetDc,
+                      L"Ctrl+N New Page  \x00B7  Ctrl+S Save  \x00B7  Ctrl+F Search",
+                      -1,
+                      &sRc,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
-        RECT leftStatus = layout.statusBarRect;
-        DrawTextW(targetDc,
-                  saveStatus.c_str(),
-                  -1,
-                  &leftStatus,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
-        SetTextColor(targetDc, pal.textSecondary);
-        const std::wstring rightStatus =
-            L"Ln " + std::to_wstring(viewModel.stats.line) + L", Col " +
-            std::to_wstring(viewModel.stats.column) + L"  \x00B7  " +
-            std::to_wstring(viewModel.stats.wordCount) + L" words  \x00B7  " +
-            std::to_wstring(viewModel.stats.charCount) + L" chars";
-        RECT rightRc = layout.statusBarRect;
-        DrawTextW(targetDc,
-                  rightStatus.c_str(),
-                  -1,
-                  &rightRc,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    } else {
-        SetTextColor(targetDc, pal.textSecondary);
-        RECT sRc = layout.statusBarRect;
-        DrawTextW(targetDc,
-                  L"Ctrl+N New Page  \x00B7  Ctrl+S Save  \x00B7  Ctrl+F Search",
-                  -1,
-                  &sRc,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 
     SelectObject(targetDc, oldFont);

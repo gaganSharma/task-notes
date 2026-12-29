@@ -2,14 +2,14 @@
 
 // Application version (auto-synced from package.json by scripts/build_release.ps1)
 #define VER_MAJOR 1
-#define VER_MINOR 1
-#define VER_PATCH 2
+#define VER_MINOR 3
+#define VER_PATCH 0
 #define VER_BUILD 0
 
 #define VER_FILEVERSION        VER_MAJOR,VER_MINOR,VER_PATCH,VER_BUILD
 #define VER_PRODUCTVERSION     VER_MAJOR,VER_MINOR,VER_PATCH,VER_BUILD
-#define VER_FILEVERSION_STR    "1.1.2.0"
-#define VER_PRODUCTVERSION_STR "1.1.2.0"
+#define VER_FILEVERSION_STR    "1.3.0.0"
+#define VER_PRODUCTVERSION_STR "1.3.0.0"
 
 // Shared Windows VersionInfo metadata
 #define VER_COMPANYNAME_STR    "Gagan Sharma"
@@ -27,4 +27,5 @@
 #define IDM_TOGGLE_LOCK      2003
 #define IDM_RESET_WIDGET_POS 2004
 #define IDM_OPEN_NOTES       2005
+#define IDM_OPEN_SCRATCHPAD  2006
 #define IDM_EXIT             2099

@@ -61,78 +61,104 @@ int RunNotesViewTests() {
     using namespace tasknotes::model;
     gNotesViewFailures = 0;
 
-    // 1. Standard wide layout invariants (pages sidebar visible)
-    const RECT wideBounds{0, 0, 580, 500};
-    const auto wideLayout =
-        NotesWorkspaceView::ComputeLayout(wideBounds, 96, false, true, true, true);
-    ExpectTrue(wideLayout.sidebarVisible, "NotesView_SidebarVisibleAtWideWidth");
-    ExpectTrue(wideLayout.pagesPaneRect.right < wideLayout.editorPaneRect.left,
-               "NotesView_PagesAndEditorNonOverlapping");
-    ExpectTrue(wideLayout.titleBoxRect.left > wideLayout.toggleSidebarBtn.right &&
-                   wideLayout.titleBoxRect.right < wideLayout.pinBtn.left &&
-                   wideLayout.saveBtn.right < wideLayout.deleteActiveBtn.left,
-               "NotesView_ToolbarControlsOrderedWithoutOverlap");
-    ExpectTrue(wideLayout.editorBoxRect.bottom < wideLayout.statusBarRect.top,
-               "NotesView_EditorAboveStatusBar");
-    ExpectTrue(wideLayout.undoDeleteBanner.top > wideLayout.pagesListRect.bottom,
+    // 1. Unified sidebar + minimalist Text Page editor layout invariants
+    const RECT sideBounds{12, 120, 200, 460};
+    const RECT editorBounds{226, 14, 766, 526};
+    const auto layout =
+        NotesWorkspaceView::ComputeLayout(sideBounds, editorBounds, 96, true, true, true);
+
+    ExpectTrue(layout.pagesVisible, "NotesView_UnifiedSidebarPagesVisible");
+    ExpectTrue(layout.pagesPaneRect.right < layout.editorPaneRect.left,
+               "NotesView_SidebarPagesAndEditorNonOverlapping");
+    ExpectTrue(layout.titleBoxRect.left == editorBounds.left &&
+                   layout.titleBoxRect.right < layout.pinBtn.left &&
+                   layout.pinBtn.right == editorBounds.right,
+               "NotesView_MinimalistHeaderHasOnlyTitleAndStar");
+    ExpectTrue(layout.editorBoxRect.top > layout.titleBoxRect.bottom &&
+                   layout.editorBoxRect.bottom < layout.statusBarRect.top,
+               "NotesView_EditorBetweenHeaderAndStatusBar");
+    ExpectTrue(layout.undoDeleteBanner.top > layout.pagesListRect.bottom,
                "NotesView_UndoBannerBelowPagesList");
-    ExpectTrue(wideLayout.clearSearchBtn.right > wideLayout.clearSearchBtn.left,
+    ExpectTrue(layout.clearSearchBtn.right > layout.clearSearchBtn.left,
                "NotesView_ClearSearchBtnPresentWhenQueryActive");
 
-    // 2. Auto-collapse sidebar on narrow width & manual collapse
-    const RECT narrowBounds{0, 0, 340, 400};
-    const auto narrowLayout =
-        NotesWorkspaceView::ComputeLayout(narrowBounds, 96, false, true, false, false);
-    ExpectTrue(!narrowLayout.sidebarVisible, "NotesView_AutoCollapsesOnNarrowWidth");
-    ExpectTrue(narrowLayout.editorPaneRect.left == narrowBounds.left,
-               "NotesView_EditorExpandsFullWidthWhenCollapsed");
+    // 2. Tiny sidebar region hides pages cleanly without breaking editor
+    const RECT tinySide{12, 120, 200, 150};
+    const auto tinyLayout =
+        NotesWorkspaceView::ComputeLayout(tinySide, editorBounds, 96, true, false, false);
+    ExpectTrue(!tinyLayout.pagesVisible && tinyLayout.titleBoxRect.right > tinyLayout.titleBoxRect.left,
+               "NotesView_HidesPagesIfSidebarTooShort");
 
-    const auto manualCollapsed =
-        NotesWorkspaceView::ComputeLayout(wideBounds, 96, true, false, false, false);
-    ExpectTrue(!manualCollapsed.sidebarVisible, "NotesView_ManualSidebarCollapse");
-    ExpectTrue(manualCollapsed.newPageBtn.right > manualCollapsed.newPageBtn.left,
-               "NotesView_CollapsedEmptyStateShowsNewPageBtn");
-
-    // 3. Page rows & Hit-Testing
+    // 3. Page rows & Hit-Testing across both unified sidebar and editor header
     std::vector<NotePageMeta> pages = {
         {101, L"Pinned Architecture", L"Modules & design", 1700000000, 1700000300, true, 128},
         {102, L"Daily Standup", L"Ship Notepad feature", 1700000100, 1700000200, false, 64},
     };
-    const auto rows =
-        NotesWorkspaceView::ComputePageRows(wideLayout.pagesListRect, pages, 0, 96);
+    const auto rows = NotesWorkspaceView::ComputePageRows(layout.pagesListRect, pages, 0, 96);
     ExpectTrue(rows.size() == 2, "NotesView_ComputesPageRows");
 
     auto midX = [](const RECT& r) { return (r.left + r.right) / 2; };
     auto midY = [](const RECT& r) { return (r.top + r.bottom) / 2; };
 
-    const auto hitSelect = NotesWorkspaceView::HitTest(
-        midX(rows[1].titleRect), midY(rows[1].titleRect), wideLayout, rows, true, true, true);
+    const auto hitSelect = NotesWorkspaceView::HitTest(midX(rows[1].titleRect),
+                                                       midY(rows[1].titleRect),
+                                                       layout,
+                                                       rows,
+                                                       true,
+                                                       false, // Even when viewing Tasks/Settings tab
+                                                       true,
+                                                       true,
+                                                       true);
     ExpectTrue(hitSelect.action == NotesAction::SelectPage && hitSelect.pageId == 102,
-               "NotesView_HitTestSelectPage");
+               "NotesView_HitTestSelectPageAcrossTabs");
 
-    const auto hitDelRow = NotesWorkspaceView::HitTest(
-        midX(rows[0].deleteBtn), midY(rows[0].deleteBtn), wideLayout, rows, true, true, true);
+    const auto hitDelRow = NotesWorkspaceView::HitTest(midX(rows[0].deleteBtn),
+                                                       midY(rows[0].deleteBtn),
+                                                       layout,
+                                                       rows,
+                                                       true,
+                                                       true,
+                                                       true,
+                                                       true,
+                                                       true);
     ExpectTrue(hitDelRow.action == NotesAction::DeletePage && hitDelRow.pageId == 101,
                "NotesView_HitTestDeletePageRow");
 
-    const auto hitSave = NotesWorkspaceView::HitTest(
-        midX(wideLayout.saveBtn), midY(wideLayout.saveBtn), wideLayout, rows, true, true, true);
-    ExpectTrue(hitSave.action == NotesAction::SavePage, "NotesView_HitTestSaveButton");
+    const auto hitPin = NotesWorkspaceView::HitTest(midX(layout.pinBtn),
+                                                    midY(layout.pinBtn),
+                                                    layout,
+                                                    rows,
+                                                    true,
+                                                    true,
+                                                    true,
+                                                    true,
+                                                    true);
+    ExpectTrue(hitPin.action == NotesAction::TogglePinPage, "NotesView_HitTestStarButton");
 
-    const auto hitPin = NotesWorkspaceView::HitTest(
-        midX(wideLayout.pinBtn), midY(wideLayout.pinBtn), wideLayout, rows, true, true, true);
-    ExpectTrue(hitPin.action == NotesAction::TogglePinPage, "NotesView_HitTestPinButton");
+    const auto hitPinHidden = NotesWorkspaceView::HitTest(midX(layout.pinBtn),
+                                                          midY(layout.pinBtn),
+                                                          layout,
+                                                          rows,
+                                                          true,
+                                                          false, // Editor hidden on Tasks tab
+                                                          true,
+                                                          true,
+                                                          true);
+    ExpectTrue(hitPinHidden.action == NotesAction::None,
+               "NotesView_StarButtonIgnoredWhenEditorHidden");
 
-    const auto hitUndo = NotesWorkspaceView::HitTest(midX(wideLayout.undoDeleteBanner),
-                                                     midY(wideLayout.undoDeleteBanner),
-                                                     wideLayout,
+    const auto hitUndo = NotesWorkspaceView::HitTest(midX(layout.undoDeleteBanner),
+                                                     midY(layout.undoDeleteBanner),
+                                                     layout,
                                                      rows,
+                                                     true,
+                                                     true,
                                                      true,
                                                      true,
                                                      true);
     ExpectTrue(hitUndo.action == NotesAction::UndoDelete, "NotesView_HitTestUndoBanner");
 
-    // 4. Headless PaintToDc verification (Dark, Light, HiDPI, empty & active states)
+    // 4. Headless PaintToDc verification (Dark full, Sidebar-only, Light HiDPI empty)
     NotesWorkspaceView view;
     NotesViewModel     vm{};
     vm.pages            = &pages;
@@ -144,15 +170,24 @@ int RunNotesViewTests() {
     vm.dpiScale         = 96;
     vm.stats            = {3, 12, 24, 128};
 
-    DibSurface darkSurf(580, 500);
-    ExpectTrue(view.PaintToDc(darkSurf.dc, wideBounds, vm), "NotesView_PaintDarkActiveSucceeds");
+    DibSurface darkSurf(780, 540);
+    ExpectTrue(view.PaintToDc(darkSurf.dc, sideBounds, editorBounds, true, true, vm),
+               "NotesView_PaintDarkActiveSucceeds");
+
+    ExpectTrue(view.PaintToDc(darkSurf.dc, sideBounds, editorBounds, true, false, vm),
+               "NotesView_PaintSidebarOnlySucceeds");
 
     vm.systemTheme  = SystemTheme::Light;
     vm.dpiScale     = 144;
     vm.dirty        = false;
     vm.activePageId = 0;
-    DibSurface lightSurf(870, 750);
-    ExpectTrue(view.PaintToDc(lightSurf.dc, RECT{0, 0, 870, 750}, vm),
+    DibSurface lightSurf(1170, 810);
+    ExpectTrue(view.PaintToDc(lightSurf.dc,
+                              RECT{18, 180, 300, 690},
+                              RECT{340, 21, 1149, 789},
+                              true,
+                              true,
+                              vm),
                "NotesView_PaintLightHiDpiEmptySucceeds");
 
     // 5. Live Win32 NotesEditorControl smoke test on hidden parent window

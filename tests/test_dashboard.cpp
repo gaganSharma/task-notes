@@ -72,20 +72,42 @@ int RunDashboardTests() {
                "Dashboard_DefaultSize780x540");
     ExpectTrue(centered.left > 500 && centered.top > 200, "Dashboard_CenteredWhenUnset");
 
-    // Tasks tab layout & hit-testing
+    // Tasks tab layout & hit-testing (including unified sidebar Pages region + inline "+" button)
     const auto tasksLayout = DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Tasks, 0);
     ExpectTrue(tasksLayout.todoEditRect.right > tasksLayout.todoEditRect.left,
                "Dashboard_DirectTodoInputPresent");
-    ExpectTrue(tasksLayout.tabNotesBtn.top > tasksLayout.tabTasksBtn.bottom,
-               "Dashboard_NotesTabBelowTasksTab");
+    ExpectTrue(tasksLayout.tabScratchpadBtn.top > tasksLayout.tabTasksBtn.bottom &&
+                   tasksLayout.tabNotesBtn.top > tasksLayout.tabScratchpadBtn.bottom,
+               "Dashboard_ScratchpadTabBetweenTasksAndNotes");
+    ExpectTrue(tasksLayout.newNoteBtn.left > tasksLayout.tabNotesBtn.right &&
+                   tasksLayout.newNoteBtn.top == tasksLayout.tabNotesBtn.top,
+               "Dashboard_InlinePlusButtonBesideNotesTab");
+    ExpectTrue(tasksLayout.sidebarNotesBounds.top > tasksLayout.tabNotesBtn.bottom &&
+                   tasksLayout.sidebarNotesBounds.bottom < tasksLayout.tabSettingsBtn.top,
+               "Dashboard_UnifiedSidebarPagesRegionBetweenNotesAndSettings");
+    ExpectTrue(tasksLayout.todoClearBtn.left > tasksLayout.headerRect.right &&
+                   tasksLayout.todoClearBtn.left > tasksLayout.sidebarRect.right,
+               "Dashboard_ClearDoneInTasksHeaderRow");
     ExpectTrue(tasksLayout.tabSettingsBtn.bottom < tasksLayout.exitBtn.top,
                "Dashboard_SettingsPinnedAboveExit");
+
+    const int spTabCx = (tasksLayout.tabScratchpadBtn.left + tasksLayout.tabScratchpadBtn.right) / 2;
+    const int spTabCy = (tasksLayout.tabScratchpadBtn.top + tasksLayout.tabScratchpadBtn.bottom) / 2;
+    ExpectTrue(DashboardWindow::HitTest(spTabCx, spTabCy, DashboardTab::Tasks, tasksLayout).action ==
+                   DashboardAction::SelectTabScratchpad,
+               "Dashboard_HitTestSelectScratchpadTab");
 
     const int notesTabCx = (tasksLayout.tabNotesBtn.left + tasksLayout.tabNotesBtn.right) / 2;
     const int notesTabCy = (tasksLayout.tabNotesBtn.top + tasksLayout.tabNotesBtn.bottom) / 2;
     ExpectTrue(DashboardWindow::HitTest(notesTabCx, notesTabCy, DashboardTab::Tasks, tasksLayout).action ==
                    DashboardAction::SelectTabNotes,
                "Dashboard_HitTestSelectNotesTab");
+
+    const int plusCx = (tasksLayout.newNoteBtn.left + tasksLayout.newNoteBtn.right) / 2;
+    const int plusCy = (tasksLayout.newNoteBtn.top + tasksLayout.newNoteBtn.bottom) / 2;
+    ExpectTrue(DashboardWindow::HitTest(plusCx, plusCy, DashboardTab::Tasks, tasksLayout).action ==
+                   DashboardAction::NotesNewPage,
+               "Dashboard_HitTestInlineNewNotePlus");
 
     std::vector<TodoItem> items = {
         {10, L"Review Windows 11 desktop notes", false},
@@ -144,6 +166,13 @@ int RunDashboardTests() {
     vm.notes.activePageId  = 1;
     DibSurface notesSurf(780, 540);
     ExpectTrue(dash.PaintToDc(notesSurf.dc, 780, 540, vm), "Dashboard_PaintNotesTabSucceeds");
+
+    vm.config.dashboardTab   = DashboardTab::Scratchpad;
+    vm.scratchpad.hasContent = true;
+    vm.scratchpad.stats      = {1, 5, 2, 10};
+    DibSurface scratchpadSurf(780, 540);
+    ExpectTrue(dash.PaintToDc(scratchpadSurf.dc, 780, 540, vm),
+               "Dashboard_PaintScratchpadTabSucceeds");
 
     vm.config.dashboardTab = DashboardTab::Settings;
     DibSurface settingsSurf(780, 540);

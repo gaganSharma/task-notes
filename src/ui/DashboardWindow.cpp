@@ -11,7 +11,7 @@ namespace tasknotes::ui {
 
 namespace {
 
-constexpr int      kBaseSidebarWidth         = 176;
+constexpr int      kBaseSidebarWidth         = 212;
 constexpr int      kBaseTodoRowH             = 36;
 constexpr int      kMaxTodoChars             = 1024;
 constexpr UINT     kMsgCommitTodo            = WM_APP + 10;
@@ -154,6 +154,14 @@ bool DashboardWindow::Initialize(HINSTANCE                          instance,
                           std::move(onNotesAction),
                           std::move(onNotesSave),
                           std::move(onNotesSearch));
+
+    scratchpadView_.Initialize(hwnd_, instance, [this](EditorShortcut sc) {
+        if (sc == EditorShortcut::FocusSearch) {
+            notesView_.FocusSearch();
+        } else if (sc == EditorShortcut::NewPage && onAction_) {
+            onAction_(DashboardAction::NotesNewPage, 0);
+        }
+    });
     return true;
 }
 
@@ -164,6 +172,7 @@ void DashboardWindow::Shutdown() noexcept {
     trackingMouse_ = false;
     notesView_.FlushIfDirty();
     notesView_.Shutdown();
+    scratchpadView_.Shutdown();
     if (editHwnd_ != nullptr && IsWindow(editHwnd_) && origEditProc_ != nullptr) {
         SetWindowLongPtrW(editHwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origEditProc_));
         origEditProc_ = nullptr;
@@ -229,6 +238,8 @@ bool DashboardWindow::Show(const DashboardViewModel& viewModel,
         SetFocus(editHwnd_);
     } else if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
         notesView_.FocusBody();
+    } else if (viewModel_.config.dashboardTab == model::DashboardTab::Scratchpad) {
+        scratchpadView_.FocusBody();
     }
     InvalidateRect(hwnd_, nullptr, FALSE);
     return true;
@@ -248,7 +259,9 @@ void DashboardWindow::Hide() noexcept {
         ShowWindow(editHwnd_, SW_HIDE);
         editVisible_ = false;
     }
-    notesView_.UpdateView(viewModel_.notes, layout_.notesBounds, false);
+    notesView_.UpdateView(
+        viewModel_.notes, layout_.sidebarNotesBounds, layout_.notesBounds, false, false);
+    scratchpadView_.UpdateView(viewModel_.scratchpad, layout_.notesBounds, false);
     if (hwnd_ != nullptr && IsWindow(hwnd_)) {
         ShowWindow(hwnd_, SW_HIDE);
     }
@@ -306,6 +319,9 @@ void DashboardWindow::UpdateState(const DashboardViewModel& viewModel) {
 
     RecalculateLayout();
     SyncEditControlVisibility();
+    if (tabChanged && viewModel_.config.dashboardTab == model::DashboardTab::Scratchpad) {
+        scratchpadView_.FocusBody();
+    }
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -398,14 +414,14 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
     const int sGap     = ScaleByDpi(6, dpi);
     const int cPad     = ScaleByDpi(14, dpi);
     const int cGap     = ScaleByDpi(10, dpi);
-    const int maxSideW = std::max(ScaleByDpi(120, dpi), width / 3);
+    const int maxSideW = std::max(ScaleByDpi(148, dpi), (width * 36) / 100);
     const int sidebarW = std::min(ScaleByDpi(kBaseSidebarWidth, dpi), maxSideW);
 
     layout.sidebarRect = {0, 0, sidebarW, height};
     layout.contentRect = {sidebarW + 1, 0, width, height};
 
     const int sLeft  = pad;
-    const int sRight = std::max(sLeft + 40, sidebarW - pad);
+    const int sRight = std::max(sLeft + 60, sidebarW - pad);
 
     // Bottom-pinned sidebar utility controls: [Settings] + [Exit]
     const int footBtnH    = ScaleByDpi(28, dpi);
@@ -414,21 +430,28 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
     const int settingsTop = std::max(pad, exitTop - sGap - footBtnH);
     layout.tabSettingsBtn = {sLeft, settingsTop, sRight, settingsTop + footBtnH};
 
-    // Top sidebar branding & primary navigation (Tasks, Notes) + contextual Clear Done button
+    // Top sidebar branding & primary navigation: [Tasks (N)], [Notes (M)] [+]
     int sy = pad;
     const int brandH        = ScaleByDpi(24, dpi);
     layout.sidebarTitleRect = {sLeft, sy, sRight, sy + brandH};
     sy += brandH + ScaleByDpi(10, dpi);
 
-    const int navBtnH  = ScaleByDpi(30, dpi);
-    layout.tabTasksBtn = {sLeft, sy, sRight, sy + navBtnH};
+    const int navBtnH       = ScaleByDpi(30, dpi);
+    layout.tabTasksBtn      = {sLeft, sy, sRight, sy + navBtnH};
     sy += navBtnH + sGap;
 
-    layout.tabNotesBtn = {sLeft, sy, sRight, sy + navBtnH};
-    sy += navBtnH + ScaleByDpi(12, dpi);
+    layout.tabScratchpadBtn = {sLeft, sy, sRight, sy + navBtnH};
+    sy += navBtnH + sGap;
 
-    if (activeTab == model::DashboardTab::Tasks && sy + footBtnH <= settingsTop - sGap) {
-        layout.todoClearBtn = {sLeft, sy, sRight, sy + footBtnH};
+    const int addBtnW  = ScaleByDpi(30, dpi);
+    layout.newNoteBtn  = {sRight - addBtnW, sy, sRight, sy + navBtnH};
+    layout.tabNotesBtn = {sLeft, sy, std::max<int>(sLeft + 40, layout.newNoteBtn.left - sGap), sy + navBtnH};
+    sy += navBtnH + ScaleByDpi(10, dpi);
+
+    // Merged Pages list & search occupies the middle of the unified Application Sidebar
+    const int pagesBottom = settingsTop - ScaleByDpi(10, dpi);
+    if (pagesBottom - sy >= ScaleByDpi(72, dpi)) {
+        layout.sidebarNotesBounds = {sLeft, sy, sRight, pagesBottom};
     }
 
     // Right main content pane
@@ -436,8 +459,14 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
     const int cRight = std::max(cLeft + 60, width - cPad);
     int       cy     = cPad;
 
-    const int hdrH    = ScaleByDpi(24, dpi);
-    layout.headerRect = {cLeft, cy, cRight, cy + hdrH};
+    const int hdrH = ScaleByDpi(24, dpi);
+    if (activeTab == model::DashboardTab::Tasks) {
+        const int clearW    = ScaleByDpi(82, dpi);
+        layout.todoClearBtn = {cRight - clearW, cy, cRight, cy + hdrH};
+        layout.headerRect   = {cLeft, cy, std::max<int>(cLeft + 40, layout.todoClearBtn.left - cGap), cy + hdrH};
+    } else {
+        layout.headerRect = {cLeft, cy, cRight, cy + hdrH};
+    }
     cy += hdrH + cGap;
 
     const int contentBottom = std::max(cy + ScaleByDpi(60, dpi), height - cPad);
@@ -650,11 +679,14 @@ DashboardHitResult DashboardWindow::HitTest(int                                 
                                             const DashboardLayout&                    layout,
                                             const std::vector<DashboardTodoRowRects>& todoRows) noexcept {
     if (PointInRect(x, y, layout.tabTasksBtn)) return {DashboardAction::SelectTabTasks, 0};
+    if (PointInRect(x, y, layout.tabScratchpadBtn)) return {DashboardAction::SelectTabScratchpad, 0};
     if (PointInRect(x, y, layout.tabNotesBtn)) return {DashboardAction::SelectTabNotes, 0};
+    if (PointInRect(x, y, layout.newNoteBtn)) return {DashboardAction::NotesNewPage, 0};
     if (PointInRect(x, y, layout.tabSettingsBtn)) return {DashboardAction::SelectTabSettings, 0};
     if (PointInRect(x, y, layout.exitBtn)) return {DashboardAction::Exit, 0};
 
-    if (activeTab == model::DashboardTab::Notes) {
+    if (activeTab == model::DashboardTab::Notes ||
+        activeTab == model::DashboardTab::Scratchpad) {
         return {};
     }
 
@@ -869,9 +901,18 @@ void DashboardWindow::SyncEditControlVisibility() {
         }
     }
 
-    const bool showNotes =
+    const bool showSidebarPages = visible_;
+    const bool showNotesEditor =
         (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Notes);
-    notesView_.UpdateView(viewModel_.notes, layout_.notesBounds, showNotes);
+    notesView_.UpdateView(viewModel_.notes,
+                          layout_.sidebarNotesBounds,
+                          layout_.notesBounds,
+                          showSidebarPages,
+                          showNotesEditor);
+
+    const bool showScratchpadEditor =
+        (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Scratchpad);
+    scratchpadView_.UpdateView(viewModel_.scratchpad, layout_.notesBounds, showScratchpadEditor);
 }
 
 void DashboardWindow::CommitTodoInput() {
@@ -995,14 +1036,20 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
             viewModel.config.dashboardTab == model::DashboardTab::Tasks,
             DashboardAction::SelectTabTasks);
 
+    drawBtn(layout.tabScratchpadBtn,
+            L"Scratchpad",
+            viewModel.config.dashboardTab == model::DashboardTab::Scratchpad,
+            DashboardAction::SelectTabScratchpad);
+
     drawBtn(layout.tabNotesBtn,
             notesTabLabel.c_str(),
             viewModel.config.dashboardTab == model::DashboardTab::Notes,
             DashboardAction::SelectTabNotes);
 
-    if (viewModel.config.dashboardTab == model::DashboardTab::Tasks) {
-        drawBtn(layout.todoClearBtn, L"Clear Done", false, DashboardAction::TodoClearCompleted);
-    }
+    drawBtn(layout.newNoteBtn,
+            L"+",
+            false,
+            DashboardAction::NotesNewPage);
 
     drawBtn(layout.tabSettingsBtn,
             L"Settings",
@@ -1010,14 +1057,29 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
             DashboardAction::SelectTabSettings);
     drawBtn(layout.exitBtn, L"Exit", false, DashboardAction::Exit, true);
 
+    // Always paint merged Pages list inside the unified Application Sidebar;
+    // paint the minimalist Text Page editor on the right when Notes tab is active.
+    NotesViewModel notesVm = viewModel.notes;
+    notesVm.systemTheme    = viewModel.systemTheme;
+    notesVm.dpiScale       = dpi;
+    const bool showEditor  = (viewModel.config.dashboardTab == model::DashboardTab::Notes);
+    notesView_.PaintToDc(
+        memDc, layout.sidebarNotesBounds, layout.notesBounds, true, showEditor, notesVm);
+
     if (viewModel.config.dashboardTab == model::DashboardTab::Notes) {
-        notesView_.PaintToDc(memDc, layout.notesBounds, viewModel.notes);
+        // Notes editor already painted above
+    } else if (viewModel.config.dashboardTab == model::DashboardTab::Scratchpad) {
+        ScratchpadViewModel spVm = viewModel.scratchpad;
+        spVm.systemTheme         = viewModel.systemTheme;
+        spVm.dpiScale            = dpi;
+        scratchpadView_.PaintToDc(memDc, layout.notesBounds, true, spVm);
     } else if (viewModel.config.dashboardTab == model::DashboardTab::Tasks) {
-        // Content header
+        // Content header + right-aligned Clear Done button
         SelectObject(memDc, titleFont_);
         SetTextColor(memDc, pal.textPrimary);
         RECT hdrRc = layout.headerRect;
         DrawTextW(memDc, L"Tasks", -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        drawBtn(layout.todoClearBtn, L"Clear Done", false, DashboardAction::TodoClearCompleted);
 
         // Direct input frame + green accept button
         DrawRoundedPanel(memDc, layout.todoInputBox, btnRadius, pal.inputBg, pal.accent);
@@ -1430,13 +1492,14 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             return 0;
 
         case WM_COMMAND:
-            if (notesView_.HandleCommand(wParam, lParam)) {
+            if (notesView_.HandleCommand(wParam, lParam) ||
+                scratchpadView_.HandleCommand(wParam, lParam)) {
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
 
         case WM_NOTIFY:
-            if (notesView_.HandleNotify(lParam)) {
+            if (notesView_.HandleNotify(lParam) || scratchpadView_.HandleNotify(lParam)) {
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1478,7 +1541,8 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             auto*  dc       = reinterpret_cast<HDC>(wParam);
             auto*  editCtrl = reinterpret_cast<HWND>(lParam);
             HBRUSH notesBr  = nullptr;
-            if (notesView_.HandleCtlColorEdit(dc, editCtrl, notesBr)) {
+            if (notesView_.HandleCtlColorEdit(dc, editCtrl, notesBr) ||
+                scratchpadView_.HandleCtlColorEdit(dc, editCtrl, notesBr)) {
                 return reinterpret_cast<LRESULT>(notesBr);
             }
             const DashboardPalette pal = GetPaletteForTheme(viewModel_.systemTheme);
@@ -1510,6 +1574,9 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             paintVm.notes.pagesScroll            = notesView_.PagesScroll();
             paintVm.notes.pagesScrollbarHovered  = notesView_.PagesScrollbarHovered();
             paintVm.notes.pagesScrollbarDragging = notesView_.PagesScrollbarDragging();
+            paintVm.scratchpad.hasContent        = scratchpadView_.HasContent();
+            paintVm.scratchpad.stats             = scratchpadView_.LiveStats();
+            paintVm.scratchpad.hovered           = scratchpadView_.Hovered();
             PaintToDc(dc, rc.right - rc.left, rc.bottom - rc.top, paintVm);
             EndPaint(hwnd, &ps);
             return 0;
@@ -1519,6 +1586,10 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             const int x = static_cast<short>(LOWORD(lParam));
             const int y = static_cast<short>(HIWORD(lParam));
 
+            // Merged Pages scrollbar in the unified sidebar is draggable on any tab
+            if (notesView_.HandleLButtonDown(x, y)) {
+                return 0;
+            }
             if (viewModel_.config.dashboardTab == model::DashboardTab::Tasks) {
                 if (ScrollHelper::BeginDrag(todoScrollState_, x, y, todoScrollbar_)) {
                     StopSmoothScrollTimer();
@@ -1537,10 +1608,6 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                     RecalculateLayout();
                     InvalidateRect(hwnd, nullptr, FALSE);
                     UpdateWindow(hwnd);
-                    return 0;
-                }
-            } else if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
-                if (notesView_.HandleLButtonDown(x, y)) {
                     return 0;
                 }
             }
@@ -1589,9 +1656,8 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 trackingMouse_ = true;
             }
             UpdateHover(x, y);
-            if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
-                notesView_.HandleMouseMove(x, y, wParam);
-            }
+            notesView_.HandleMouseMove(x, y, wParam);
+            scratchpadView_.HandleMouseMove(x, y);
             return 0;
         }
 
@@ -1601,18 +1667,20 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 UpdateHover(-1, -1);
             }
             notesView_.HandleMouseLeave();
+            scratchpadView_.HandleMouseLeave();
             return 0;
 
         case WM_MOUSEWHEEL: {
             const int rawDelta = GET_WHEEL_DELTA_WPARAM(wParam);
             if (rawDelta != 0) {
-                if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
-                    POINT pt{static_cast<short>(LOWORD(lParam)),
-                             static_cast<short>(HIWORD(lParam))};
-                    ScreenToClient(hwnd, &pt);
-                    if (notesView_.HandleMouseWheel(pt.x, pt.y, rawDelta)) {
-                        return 0;
-                    }
+                POINT pt{static_cast<short>(LOWORD(lParam)),
+                         static_cast<short>(HIWORD(lParam))};
+                ScreenToClient(hwnd, &pt);
+                if (notesView_.HandleMouseWheel(pt.x, pt.y, rawDelta)) {
+                    return 0;
+                }
+                if (viewModel_.config.dashboardTab == model::DashboardTab::Notes ||
+                    viewModel_.config.dashboardTab == model::DashboardTab::Scratchpad) {
                     return DefWindowProcW(hwnd, msg, wParam, lParam);
                 }
                 HandleWheelRaw(rawDelta);
@@ -1640,8 +1708,8 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 CommitTodoInput();
             } else if (hit.action != DashboardAction::None && onAction_) {
                 onAction_(hit.action, hit.itemId);
-            } else if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
-                notesView_.HandleLButtonUp(x, y);
+            } else if (!notesView_.HandleLButtonUp(x, y)) {
+                scratchpadView_.HandleLButtonUp(x, y);
             }
             return 0;
         }
