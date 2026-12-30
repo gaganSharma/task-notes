@@ -61,6 +61,8 @@ private:
 
     void OnDesktopNotesAction(ui::DesktopNotesAction action, uint64_t itemId);
     void OnDesktopNotesMoved(int x, int y);
+    void OnWidgetScratchpadChanged(const std::wstring& text);
+    void OnDashboardScratchpadChanged(const std::wstring& text);
     void OnDashboardAction(ui::DashboardAction action, uint64_t itemId);
     void OnTodoAdded(const std::wstring& text);
     void OnDashboardBoundsChanged(int x, int y, int width, int height);
@@ -100,6 +102,9 @@ private:
     notes::NotesStore                notesStore_{};
     std::wstring                     notesSearchQuery_{};
     std::vector<notes::NotePageMeta> filteredNotes_{};
+    ui::WidgetViewMode               widgetViewMode_    = ui::WidgetViewMode::Tasks;
+    std::wstring                     scratchpadBuffer_{};
+    bool                             syncingScratchpad_ = false;
     ui::DesktopNotesWidget           desktopWidget_{};
     ui::DashboardWindow              dashboardWindow_{};
 };

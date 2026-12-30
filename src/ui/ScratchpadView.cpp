@@ -54,11 +54,13 @@ ScratchpadView::~ScratchpadView() {
 
 bool ScratchpadView::Initialize(HWND                                 hostHwnd,
                                 HINSTANCE                            instance,
-                                NotesEditorControl::ShortcutCallback onShortcut) {
+                                NotesEditorControl::ShortcutCallback onShortcut,
+                                ChangeCallback                       onChanged) {
     Shutdown();
     hostHwnd_   = hostHwnd;
     instance_   = instance;
     onShortcut_ = std::move(onShortcut);
+    onChanged_  = std::move(onChanged);
 
     if (hostHwnd_ == nullptr || !IsWindow(hostHwnd_)) {
         return false;
@@ -222,6 +224,9 @@ void ScratchpadView::UpdateView(const ScratchpadViewModel& viewModel,
 }
 
 void ScratchpadView::SetText(const std::wstring& lfText) {
+    if (editorCtrl_.IsCreated() && editorCtrl_.GetText() == lfText) {
+        return;
+    }
     editorCtrl_.SetText(lfText);
     RefreshLiveStats();
     if (hostHwnd_ != nullptr && IsWindow(hostHwnd_)) {
@@ -240,6 +245,9 @@ void ScratchpadView::ClearContent() {
     }
     editorCtrl_.SetText(L"");
     RefreshLiveStats();
+    if (onChanged_) {
+        onChanged_(L"");
+    }
     if (showEditor_) {
         editorCtrl_.Focus();
     }
@@ -297,6 +305,9 @@ bool ScratchpadView::HandleCommand(WPARAM wParam, LPARAM /*lParam*/) {
                 if (hadContent != hasContent_) {
                     InvalidateRect(hostHwnd_, &layout_.clearBtn, FALSE);
                 }
+            }
+            if (onChanged_) {
+                onChanged_(editorCtrl_.GetText());
             }
         }
         return true;

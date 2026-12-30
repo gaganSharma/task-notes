@@ -254,15 +254,20 @@ void AppController::SaveConfigIfDirty() {
 
 ui::DesktopNotesViewModel AppController::BuildDesktopNotesViewModel() const noexcept {
     ui::DesktopNotesViewModel vm{};
-    vm.items         = &todoStore_.Items();
-    vm.systemTheme   = systemTheme_;
-    vm.themeMode     = config_.widgetTheme;
-    vm.sizePreset    = config_.widgetSize;
-    vm.locked        = config_.widgetLocked;
-    vm.topmost       = config_.widgetTopmost;
-    vm.showCompleted = config_.widgetShowCompleted;
-    vm.opacityPct    = config_.widgetOpacityPct;
-    vm.dpiScale      = QueryDpiForWindow(desktopWidget_.GetHwnd());
+    vm.items                = &todoStore_.Items();
+    vm.viewMode             = widgetViewMode_;
+    vm.scratchpadHasContent = !scratchpadBuffer_.empty();
+    vm.systemTheme          = systemTheme_;
+    vm.themeMode            = config_.widgetTheme;
+    vm.sizePreset           = config_.widgetSize;
+    vm.locked               = config_.widgetLocked;
+    vm.topmost              = config_.widgetTopmost;
+    vm.showCompleted        = config_.widgetShowCompleted;
+    vm.notesWordWrap        = config_.notesWordWrap;
+    vm.notesMonospace       = config_.notesMonospace;
+    vm.notesFontSizePt      = config_.notesFontSizePt;
+    vm.opacityPct           = config_.widgetOpacityPct;
+    vm.dpiScale             = QueryDpiForWindow(desktopWidget_.GetHwnd());
     return vm;
 }
 
@@ -319,6 +324,10 @@ void AppController::OpenDashboard(model::DashboardTab tab) {
     }
     if (tab == model::DashboardTab::Notes) {
         EnsureActiveNoteLoaded(false);
+    } else if (tab == model::DashboardTab::Scratchpad) {
+        syncingScratchpad_ = true;
+        dashboardWindow_.SetScratchpadText(scratchpadBuffer_);
+        syncingScratchpad_ = false;
     }
     dashboardWindow_.Show(BuildDashboardViewModel(), BuildDashboardBounds());
 }
@@ -469,7 +478,29 @@ void AppController::OnDesktopNotesAction(ui::DesktopNotesAction action, uint64_t
             RefreshAllViews();
         }
     } else if (action == ui::DesktopNotesAction::OpenDashboard) {
+        OpenDashboard((widgetViewMode_ == ui::WidgetViewMode::Scratchpad)
+                          ? model::DashboardTab::Scratchpad
+                          : model::DashboardTab::Tasks);
+    } else if (action == ui::DesktopNotesAction::CreateNewTask) {
         OpenDashboard(model::DashboardTab::Tasks);
+        dashboardWindow_.FocusTodoInput();
+    } else if (action == ui::DesktopNotesAction::ToggleScratchpadMode) {
+        widgetViewMode_ = (widgetViewMode_ == ui::WidgetViewMode::Tasks)
+                              ? ui::WidgetViewMode::Scratchpad
+                              : ui::WidgetViewMode::Tasks;
+        if (widgetViewMode_ == ui::WidgetViewMode::Scratchpad) {
+            syncingScratchpad_ = true;
+            desktopWidget_.SetScratchpadText(scratchpadBuffer_);
+            syncingScratchpad_ = false;
+        }
+        RefreshAllViews();
+    } else if (action == ui::DesktopNotesAction::ClearScratchpad) {
+        scratchpadBuffer_.clear();
+        syncingScratchpad_ = true;
+        desktopWidget_.SetScratchpadText(L"");
+        dashboardWindow_.SetScratchpadText(L"");
+        syncingScratchpad_ = false;
+        RefreshAllViews();
     } else if (action == ui::DesktopNotesAction::CreateNewNote) {
         dashboardWindow_.FlushNotesIfDirty();
         const notes::NotePageMeta meta = notesStore_.CreatePage();
@@ -493,6 +524,26 @@ void AppController::OnDesktopNotesMoved(int x, int y) {
     config_.widgetPosX = x;
     config_.widgetPosY = y;
     SaveConfigIfDirty();
+}
+
+void AppController::OnWidgetScratchpadChanged(const std::wstring& text) {
+    if (syncingScratchpad_) {
+        return;
+    }
+    syncingScratchpad_ = true;
+    scratchpadBuffer_  = text;
+    dashboardWindow_.SetScratchpadText(scratchpadBuffer_);
+    syncingScratchpad_ = false;
+}
+
+void AppController::OnDashboardScratchpadChanged(const std::wstring& text) {
+    if (syncingScratchpad_) {
+        return;
+    }
+    syncingScratchpad_ = true;
+    scratchpadBuffer_  = text;
+    desktopWidget_.SetScratchpadText(scratchpadBuffer_);
+    syncingScratchpad_ = false;
 }
 
 void AppController::OnTodoAdded(const std::wstring& text) {
@@ -761,7 +812,8 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
     desktopWidget_.Initialize(
         instance,
         [this](ui::DesktopNotesAction act, uint64_t id) { OnDesktopNotesAction(act, id); },
-        [this](int x, int y) { OnDesktopNotesMoved(x, y); });
+        [this](int x, int y) { OnDesktopNotesMoved(x, y); },
+        [this](const std::wstring& txt) { OnWidgetScratchpadChanged(txt); });
 
     dashboardWindow_.Initialize(
         instance,
@@ -772,7 +824,8 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
         [this](uint64_t pageId, const std::wstring& title, const std::wstring& body) {
             OnNotesSave(pageId, title, body);
         },
-        [this](const std::wstring& q) { OnNotesSearchChanged(q); });
+        [this](const std::wstring& q) { OnNotesSearchChanged(q); },
+        [this](const std::wstring& txt) { OnDashboardScratchpadChanged(txt); });
 
     RefreshAllViews();
 

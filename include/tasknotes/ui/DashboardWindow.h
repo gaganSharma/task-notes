@@ -211,23 +211,26 @@ public:
 
     bool Initialize(HINSTANCE                          instance,
                     ActionCallback                     onAction,
-                    TodoAddCallback                    onTodoAdd       = {},
-                    BoundsChangedCallback              onBoundsChanged = {},
-                    NotesWorkspaceView::ActionCallback onNotesAction   = {},
-                    NotesWorkspaceView::SaveCallback   onNotesSave     = {},
-                    NotesWorkspaceView::SearchCallback onNotesSearch   = {});
+                    TodoAddCallback                    onTodoAdd           = {},
+                    BoundsChangedCallback              onBoundsChanged     = {},
+                    NotesWorkspaceView::ActionCallback onNotesAction       = {},
+                    NotesWorkspaceView::SaveCallback   onNotesSave         = {},
+                    NotesWorkspaceView::SearchCallback onNotesSearch       = {},
+                    ScratchpadView::ChangeCallback     onScratchpadChanged = {});
     void Shutdown() noexcept;
 
     bool Show(const DashboardViewModel& viewModel, const DashboardBounds& savedBounds);
     void Hide() noexcept;
     void UpdateState(const DashboardViewModel& viewModel);
 
-    // Notes editor host delegation
+    // Notes & Scratchpad editor host delegation
     void     LoadNotePage(const notes::NotePage& page, bool focusTitle = false);
     void     ClearNotePage();
     bool     FlushNotesIfDirty();
     uint64_t LoadedNotePageId() const noexcept;
     void     ClearNotesSearch();
+    void     SetScratchpadText(const std::wstring& lfText);
+    void     FocusTodoInput() const;
 
     bool IsVisible() const noexcept;
     HWND GetHwnd() const noexcept;
