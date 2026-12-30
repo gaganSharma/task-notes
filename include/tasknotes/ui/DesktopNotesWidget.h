@@ -2,6 +2,7 @@
 
 #include "tasknotes/model/Types.h"
 #include "tasknotes/todo/TodoStore.h"
+#include "tasknotes/ui/NotesEditorControl.h"
 #include "tasknotes/ui/ScrollHelper.h"
 
 #include <cstdint>
@@ -40,6 +41,7 @@ struct DesktopNotesPalette {
     COLORREF background    = RGB(32, 32, 32);
     COLORREF cardBg        = RGB(43, 43, 43);
     COLORREF cardBorder    = RGB(58, 58, 58);
+    COLORREF inputBg       = RGB(38, 38, 42);
     COLORREF windowBorder  = RGB(68, 68, 68);
     COLORREF headerDivider = RGB(56, 56, 56);
     COLORREF textPrimary   = RGB(245, 245, 245);
@@ -86,6 +88,9 @@ struct DesktopNotesViewModel {
     bool                               locked        = true;
     bool                               topmost       = false;
     bool                               showCompleted = false;
+    bool                               notesWordWrap  = true;
+    bool                               notesMonospace = false;
+    uint8_t                            notesFontSizePt = constants::kDefaultNotesFontPt;
     uint8_t                            opacityPct        = constants::kDefaultOpacityPct;
     int                                dpiScale          = constants::kBaseDpi;
     int                                scrollOffset      = 0;
@@ -100,8 +105,11 @@ struct DesktopNotesViewModel {
 // wrapped multi-line notes, and direct interactive checkboxes synced with TodoStore.
 class DesktopNotesWidget {
 public:
-    using ActionCallback   = std::function<void(DesktopNotesAction, uint64_t)>;
-    using PositionCallback = std::function<void(int x, int y)>;
+    static constexpr UINT kCtrlIdScratchpad = 4005;
+
+    using ActionCallback            = std::function<void(DesktopNotesAction, uint64_t)>;
+    using PositionCallback          = std::function<void(int x, int y)>;
+    using ScratchpadChangedCallback = std::function<void(const std::wstring&)>;
 
     DesktopNotesWidget() = default;
     ~DesktopNotesWidget();
@@ -109,9 +117,10 @@ public:
     DesktopNotesWidget(const DesktopNotesWidget&) = delete;
     DesktopNotesWidget& operator=(const DesktopNotesWidget&) = delete;
 
-    bool Initialize(HINSTANCE        instance,
-                    ActionCallback   onAction,
-                    PositionCallback onPositionChanged = {});
+    bool Initialize(HINSTANCE                 instance,
+                    ActionCallback            onAction,
+                    PositionCallback          onPositionChanged   = {},
+                    ScratchpadChangedCallback onScratchpadChanged = {});
     void Shutdown() noexcept;
 
     // Shows or hides the widget and applies placement, Z-order layer, theme, and opacity.
@@ -119,6 +128,11 @@ public:
                     int                          desiredX,
                     int                          desiredY,
                     const DesktopNotesViewModel& viewModel);
+
+    // In-memory Scratchpad editor accessors (never written to disk).
+    void         SetScratchpadText(const std::wstring& lfText);
+    std::wstring GetScratchpadText() const;
+    void         FocusScratchpad() const;
 
     // Re-binds Progman desktop ownership after an explorer.exe restart.
     void RebindDesktopOwner();
@@ -162,6 +176,8 @@ public:
 private:
     void ApplyDwmAndLayerStyle(model::SystemTheme effectiveTheme, uint8_t opacityPct);
     void ApplyWindowLayerOwner(bool topmost);
+    void ApplyActivationStyle(bool allowActivate);
+    void SyncScratchpadEditor();
     bool EnsureFonts(int dpi);
     void DestroyFonts() noexcept;
     void RecalculateLayout();
@@ -190,6 +206,8 @@ private:
     bool                             tooltipVisible_    = false;
     ActionCallback                   onAction_{};
     PositionCallback                 onPositionChanged_{};
+    ScratchpadChangedCallback        onScratchpadChanged_{};
+    NotesEditorControl               scratchpadEditor_{};
     DesktopNotesViewModel            viewModel_{};
     DesktopNotesLayout               layout_{};
     std::vector<DesktopNoteRowRects> noteRows_{};
@@ -201,8 +219,9 @@ private:
     bool                             panGestureActive_  = false;
     int                              lastPanY_          = 0;
     bool                             visible_           = false;
-    bool                             trackingMouse_     = false;
-    bool                             appliedTopmost_    = false;
+    bool                             trackingMouse_      = false;
+    bool                             appliedTopmost_     = false;
+    bool                             appliedActivatable_ = false;
     int                              fontDpi_        = 0;
     HFONT                            titleFont_      = nullptr;
     HFONT                            itemFont_       = nullptr;

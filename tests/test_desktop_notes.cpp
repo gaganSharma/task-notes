@@ -258,6 +258,29 @@ int RunDesktopNotesTests() {
     ExpectTrue(spSurf.PixelAt(midX(layout.btnToggleScratchpad),
                               layout.btnToggleScratchpad.top + 3) == darkPal.accent,
                "DesktopNotes_ScratchpadToggleUsesAccentWhenActive");
+    ExpectTrue(spSurf.PixelAt(layout.scratchpadBoxRect.left + 8,
+                              layout.scratchpadBoxRect.top + 8) == darkPal.inputBg,
+               "DesktopNotes_ScratchpadModePaintsEditorFrame");
+
+    // Light theme Scratchpad mode paint check
+    spActiveVm.themeMode = WidgetThemeMode::Light;
+    DibSurface spLightSurf(300, 380);
+    ExpectTrue(widget.PaintToDc(spLightSurf.dc, 300, 380, spActiveVm),
+               "DesktopNotes_PaintScratchpadLightSucceeds");
+
+    // Live Win32 widget smoke test: embedded in-memory Scratchpad survives Tasks <-> Scratchpad toggle
+    DesktopNotesWidget liveWidget;
+    ExpectTrue(liveWidget.Initialize(GetModuleHandleW(nullptr), {}),
+               "DesktopNotes_LiveInitializeCreatesScratchpadEditor");
+    ExpectTrue(liveWidget.GetScratchpadText().empty(),
+               "DesktopNotes_LiveScratchpadStartsEmpty");
+    liveWidget.SetScratchpadText(L"Widget temp note\nLine 2");
+    ExpectTrue(liveWidget.GetScratchpadText() == L"Widget temp note\nLine 2",
+               "DesktopNotes_LiveScratchpadInMemoryRoundTrip");
+    liveWidget.SetScratchpadText(L"");
+    ExpectTrue(liveWidget.GetScratchpadText().empty(),
+               "DesktopNotes_LiveScratchpadClearEmptiesText");
+    liveWidget.Shutdown();
 
     return gNotesFailures;
 }

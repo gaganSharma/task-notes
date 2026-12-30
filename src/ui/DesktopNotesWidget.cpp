@@ -236,12 +236,14 @@ DesktopNotesWidget::~DesktopNotesWidget() {
     Shutdown();
 }
 
-bool DesktopNotesWidget::Initialize(HINSTANCE        instance,
-                                    ActionCallback   onAction,
-                                    PositionCallback onPositionChanged) {
-    instance_          = instance;
-    onAction_          = std::move(onAction);
-    onPositionChanged_ = std::move(onPositionChanged);
+bool DesktopNotesWidget::Initialize(HINSTANCE                 instance,
+                                    ActionCallback            onAction,
+                                    PositionCallback          onPositionChanged,
+                                    ScratchpadChangedCallback onScratchpadChanged) {
+    instance_            = instance;
+    onAction_            = std::move(onAction);
+    onPositionChanged_   = std::move(onPositionChanged);
+    onScratchpadChanged_ = std::move(onScratchpadChanged);
 
     WNDCLASSEXW wc{};
     wc.cbSize        = sizeof(WNDCLASSEXW);
@@ -270,21 +272,83 @@ bool DesktopNotesWidget::Initialize(HINSTANCE        instance,
                             nullptr,
                             instance,
                             this);
-    return hwnd_ != nullptr;
+    if (hwnd_ == nullptr) {
+        return false;
+    }
+
+    // Embedded in-memory Scratchpad editor (Ctrl+S intentionally ignored: never saved to disk)
+    scratchpadEditor_.Initialize(hwnd_, instance_, kCtrlIdScratchpad);
+    return true;
 }
 
 void DesktopNotesWidget::Shutdown() noexcept {
     StopSmoothScrollTimer();
     EndScrollbarDrag();
     DestroyTooltipWindow();
-    pressedHit_    = {};
-    visible_       = false;
-    trackingMouse_ = false;
+    scratchpadEditor_.Shutdown();
+    pressedHit_         = {};
+    visible_            = false;
+    trackingMouse_      = false;
+    appliedActivatable_ = false;
     if (hwnd_ != nullptr && IsWindow(hwnd_)) {
         DestroyWindow(hwnd_);
     }
     hwnd_ = nullptr;
     DestroyFonts();
+}
+
+void DesktopNotesWidget::ApplyActivationStyle(bool allowActivate) {
+    if (hwnd_ == nullptr || !IsWindow(hwnd_) || appliedActivatable_ == allowActivate) {
+        return;
+    }
+    LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    if (allowActivate) {
+        exStyle &= ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
+    } else {
+        exStyle |= static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
+    }
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
+    appliedActivatable_ = allowActivate;
+}
+
+void DesktopNotesWidget::SyncScratchpadEditor() {
+    if (hwnd_ == nullptr || !IsWindow(hwnd_)) {
+        return;
+    }
+    const bool showEd = (visible_ && viewModel_.viewMode == WidgetViewMode::Scratchpad);
+    if (showEd) {
+        const int dpi = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
+        const model::SystemTheme effectiveTheme =
+            ResolveEffectiveTheme(viewModel_.themeMode, viewModel_.systemTheme);
+        const DesktopNotesPalette pal = GetPaletteForTheme(effectiveTheme);
+        scratchpadEditor_.ApplyFont(viewModel_.notesFontSizePt, dpi, viewModel_.notesMonospace);
+        scratchpadEditor_.ApplyTheme(effectiveTheme, pal.inputBg, pal.textPrimary);
+        scratchpadEditor_.SetWordWrap(viewModel_.notesWordWrap);
+        scratchpadEditor_.SetBounds(layout_.scratchpadCtrlRect);
+    }
+    scratchpadEditor_.SetVisible(showEd);
+}
+
+void DesktopNotesWidget::SetScratchpadText(const std::wstring& lfText) {
+    if (scratchpadEditor_.IsCreated() && scratchpadEditor_.GetText() != lfText) {
+        scratchpadEditor_.SetText(lfText);
+    }
+    viewModel_.scratchpadHasContent = !lfText.empty();
+    if (hwnd_ != nullptr && IsWindow(hwnd_) && viewModel_.viewMode == WidgetViewMode::Scratchpad) {
+        InvalidateRect(hwnd_, &layout_.btnClearScratchpad, FALSE);
+    }
+}
+
+std::wstring DesktopNotesWidget::GetScratchpadText() const {
+    return scratchpadEditor_.GetText();
+}
+
+void DesktopNotesWidget::FocusScratchpad() const {
+    if (visible_ && viewModel_.viewMode == WidgetViewMode::Scratchpad && hwnd_ != nullptr &&
+        IsWindow(hwnd_)) {
+        SetForegroundWindow(hwnd_);
+        scratchpadEditor_.Focus();
+    }
 }
 
 void DesktopNotesWidget::ApplyWindowLayerOwner(bool topmost) {
@@ -344,13 +408,18 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
         return;
     }
 
-    const int  prevScroll = scroll_.offset;
-    const auto prevHover  = viewModel_.hovered;
-    viewModel_                   = viewModel;
-    viewModel_.scrollOffset      = prevScroll;
-    viewModel_.scrollbarHovered  = scroll_.hovered;
-    viewModel_.scrollbarDragging = scroll_.dragging;
-    viewModel_.hovered           = prevHover;
+    const int            prevScroll = scroll_.offset;
+    const auto           prevHover  = viewModel_.hovered;
+    const WidgetViewMode prevMode   = viewModel_.viewMode;
+    const bool           wasVisible = visible_;
+    viewModel_                      = viewModel;
+    viewModel_.scrollOffset         = prevScroll;
+    viewModel_.scrollbarHovered     = scroll_.hovered;
+    viewModel_.scrollbarDragging    = scroll_.dragging;
+    viewModel_.hovered              = prevHover;
+    if (scratchpadEditor_.IsCreated()) {
+        viewModel_.scratchpadHasContent = !scratchpadEditor_.GetText().empty();
+    }
 
     if (!visible) {
         StopSmoothScrollTimer();
@@ -358,6 +427,8 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
         HideTooltip();
         pressedHit_ = {};
         visible_    = false;
+        scratchpadEditor_.SetVisible(false);
+        ApplyActivationStyle(false);
         ShowWindow(hwnd_, SW_HIDE);
         return;
     }
@@ -385,6 +456,7 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
         ResolveEffectiveTheme(viewModel_.themeMode, viewModel_.systemTheme);
 
     ApplyWindowLayerOwner(viewModel_.topmost);
+    ApplyActivationStyle(viewModel_.viewMode == WidgetViewMode::Scratchpad);
     ApplyDwmAndLayerStyle(effectiveTheme, viewModel_.opacityPct);
 
     SetWindowPos(hwnd_,
@@ -397,6 +469,11 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
 
     visible_ = true;
     RecalculateLayout();
+    SyncScratchpadEditor();
+    if (wasVisible && prevMode != viewModel_.viewMode &&
+        viewModel_.viewMode == WidgetViewMode::Scratchpad) {
+        FocusScratchpad();
+    }
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -426,6 +503,7 @@ DesktopNotesPalette DesktopNotesWidget::GetPaletteForTheme(model::SystemTheme th
         p.background    = RGB(246, 247, 249);
         p.cardBg        = RGB(255, 255, 255);
         p.cardBorder    = RGB(224, 227, 232);
+        p.inputBg       = RGB(255, 255, 255);
         p.windowBorder  = RGB(206, 210, 216);
         p.headerDivider = RGB(228, 230, 235);
         p.textPrimary   = RGB(24, 24, 26);
@@ -444,6 +522,7 @@ DesktopNotesPalette DesktopNotesWidget::GetPaletteForTheme(model::SystemTheme th
     p.background    = RGB(32, 32, 34);
     p.cardBg        = RGB(43, 43, 46);
     p.cardBorder    = RGB(58, 58, 62);
+    p.inputBg       = RGB(38, 38, 42);
     p.windowBorder  = RGB(68, 68, 74);
     p.headerDivider = RGB(52, 52, 56);
     p.textPrimary   = RGB(245, 245, 247);
@@ -816,28 +895,37 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
     SetBkMode(memDc, TRANSPARENT);
 
     // Header: Title + lock hint when unlocked
-    HGDIOBJ oldFont = SelectObject(memDc, titleFont_);
+    const bool   inScratchpadMode = (viewModel.viewMode == WidgetViewMode::Scratchpad);
+    HGDIOBJ      oldFont          = SelectObject(memDc, titleFont_);
     SetTextColor(memDc, pal.textPrimary);
-    std::wstring titleText = viewModel.locked ? L"Tasks" : L"\x2630 Tasks";
-    RECT         titleRc   = layout.titleRect;
+    const wchar_t* baseTitle = inScratchpadMode ? L"Scratchpad" : L"Tasks";
+    std::wstring   titleText =
+        viewModel.locked ? std::wstring(baseTitle) : (std::wstring(L"\x2630 ") + baseTitle);
+    RECT titleRc = layout.titleRect;
     DrawTextW(memDc, titleText.c_str(), -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    // Pending count pill badge
-    size_t pendingCount = 0;
-    if (viewModel.items != nullptr) {
-        for (const auto& item : *viewModel.items) {
-            if (!item.completed) {
-                ++pendingCount;
-            }
-        }
-    }
+    // Header pill badge ("N left" in Tasks mode, "Temp" in Scratchpad mode)
     const int pillRadius = ScaleByDpi(10, dpi);
     DrawRoundedBox(memDc, layout.badgeRect, pillRadius, pal.cardBg, pal.cardBorder);
     SelectObject(memDc, smallFont_);
-    SetTextColor(memDc, pal.accent);
-    std::wstring badgeText = std::to_wstring(pendingCount) + L" left";
-    RECT         badgeRc   = layout.badgeRect;
-    DrawTextW(memDc, badgeText.c_str(), -1, &badgeRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (inScratchpadMode) {
+        SetTextColor(memDc, pal.textSecondary);
+        RECT badgeRc = layout.badgeRect;
+        DrawTextW(memDc, L"Temp", -1, &badgeRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        size_t pendingCount = 0;
+        if (viewModel.items != nullptr) {
+            for (const auto& item : *viewModel.items) {
+                if (!item.completed) {
+                    ++pendingCount;
+                }
+            }
+        }
+        SetTextColor(memDc, pal.accent);
+        std::wstring badgeText = std::to_wstring(pendingCount) + L" left";
+        RECT         badgeRc   = layout.badgeRect;
+        DrawTextW(memDc, badgeText.c_str(), -1, &badgeRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 
     // Open Dashboard button (↗)
     const bool openHover = (viewModel.hovered.action == DesktopNotesAction::OpenDashboard);
@@ -859,97 +947,102 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
     SelectObject(memDc, oldPen);
     DeleteObject(divPen);
 
-    // Clipped scrollable task list
-    const int savedDc = SaveDC(memDc);
-    IntersectClipRect(memDc,
-                      layout.listRect.left,
-                      layout.listRect.top,
-                      layout.listRect.right,
-                      layout.listRect.bottom);
-
-    std::vector<const todo::TodoItem*> visibleItems;
-    if (viewModel.items != nullptr) {
-        visibleItems = FilterItems(*viewModel.items, viewModel.showCompleted);
-    }
-
-    int totalH = 0;
-    const auto rows =
-        ComputeNoteRows(layout.listRect, visibleItems, viewModel.scrollOffset, dpi, &totalH);
-
-    if (visibleItems.empty()) {
-        SelectObject(memDc, itemFont_);
-        SetTextColor(memDc, pal.textSecondary);
-        RECT emptyRc = layout.listRect;
-        emptyRc.top += ScaleByDpi(24, dpi);
-        DrawTextW(memDc,
-                  L"All caught up \x2014 no pending tasks.\nClick \x2197 to add tasks.",
-                  -1,
-                  &emptyRc,
-                  DT_CENTER | DT_WORDBREAK);
+    // Main body pane: either in-place Scratchpad frame or clipped scrollable task list
+    if (inScratchpadMode) {
+        DrawRoundedBox(
+            memDc, layout.scratchpadBoxRect, ScaleByDpi(8, dpi), pal.inputBg, pal.cardBorder);
     } else {
-        const int cardRadius  = ScaleByDpi(8, dpi);
-        const int checkRadius = ScaleByDpi(4, dpi);
+        const int savedDc = SaveDC(memDc);
+        IntersectClipRect(memDc,
+                          layout.listRect.left,
+                          layout.listRect.top,
+                          layout.listRect.right,
+                          layout.listRect.bottom);
 
-        for (const auto& row : rows) {
-            const todo::TodoItem* itemPtr = nullptr;
-            for (const auto* candidate : visibleItems) {
-                if (candidate->id == row.itemId) {
-                    itemPtr = candidate;
-                    break;
-                }
-            }
-            if (itemPtr == nullptr) {
-                continue;
-            }
-
-            const bool isHovered = (viewModel.hovered.action == DesktopNotesAction::ToggleItem &&
-                                    viewModel.hovered.itemId == row.itemId);
-            DrawRoundedBox(memDc,
-                           row.rowRect,
-                           cardRadius,
-                           isHovered ? pal.buttonHover : pal.cardBg,
-                           isHovered ? pal.accent : pal.cardBorder);
-
-            // Windows 11 checkbox
-            if (itemPtr->completed) {
-                DrawRoundedBox(memDc, row.checkRect, checkRadius, pal.accent, pal.accent);
-                SelectObject(memDc, smallFont_);
-                SetTextColor(memDc, pal.accentText);
-                RECT chkRc = row.checkRect;
-                DrawTextW(memDc, L"\x2713", -1, &chkRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            } else {
-                DrawRoundedBox(memDc,
-                               row.checkRect,
-                               checkRadius,
-                               pal.background,
-                               isHovered ? pal.accent : pal.textSecondary);
-            }
-
-            // Wrapped note text
-            SelectObject(memDc, itemPtr->completed ? strikeFont_ : itemFont_);
-            SetTextColor(memDc, itemPtr->completed ? pal.textSecondary : pal.textPrimary);
-            RECT txtRc = row.textRect;
-            DrawTextW(memDc,
-                      itemPtr->text.c_str(),
-                      -1,
-                      &txtRc,
-                      DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+        std::vector<const todo::TodoItem*> visibleItems;
+        if (viewModel.items != nullptr) {
+            visibleItems = FilterItems(*viewModel.items, viewModel.showCompleted);
         }
 
-        // Interactive Windows 11 Fluent expanding scrollbar
-        const bool sbExpanded = viewModel.scrollbarHovered || viewModel.scrollbarDragging;
-        const ScrollbarMetrics sbMetrics = ScrollHelper::ComputeMetrics(
-            layout.listRect, totalH, viewModel.scrollOffset, dpi, sbExpanded);
-        ScrollHelper::PaintScrollbar(memDc,
-                                     sbMetrics,
-                                     pal.scrollTrack,
-                                     pal.scrollThumb,
-                                     pal.accent,
-                                     sbExpanded,
-                                     viewModel.scrollbarDragging);
-    }
+        int totalH = 0;
+        const auto rows =
+            ComputeNoteRows(layout.listRect, visibleItems, viewModel.scrollOffset, dpi, &totalH);
 
-    RestoreDC(memDc, savedDc);
+        if (visibleItems.empty()) {
+            SelectObject(memDc, itemFont_);
+            SetTextColor(memDc, pal.textSecondary);
+            RECT emptyRc = layout.listRect;
+            emptyRc.top += ScaleByDpi(24, dpi);
+            DrawTextW(memDc,
+                      L"All caught up \x2014 no pending tasks.\nClick \x2197 to add tasks.",
+                      -1,
+                      &emptyRc,
+                      DT_CENTER | DT_WORDBREAK);
+        } else {
+            const int cardRadius  = ScaleByDpi(8, dpi);
+            const int checkRadius = ScaleByDpi(4, dpi);
+
+            for (const auto& row : rows) {
+                const todo::TodoItem* itemPtr = nullptr;
+                for (const auto* candidate : visibleItems) {
+                    if (candidate->id == row.itemId) {
+                        itemPtr = candidate;
+                        break;
+                    }
+                }
+                if (itemPtr == nullptr) {
+                    continue;
+                }
+
+                const bool isHovered = (viewModel.hovered.action == DesktopNotesAction::ToggleItem &&
+                                        viewModel.hovered.itemId == row.itemId);
+                DrawRoundedBox(memDc,
+                               row.rowRect,
+                               cardRadius,
+                               isHovered ? pal.buttonHover : pal.cardBg,
+                               isHovered ? pal.accent : pal.cardBorder);
+
+                // Windows 11 checkbox
+                if (itemPtr->completed) {
+                    DrawRoundedBox(memDc, row.checkRect, checkRadius, pal.accent, pal.accent);
+                    SelectObject(memDc, smallFont_);
+                    SetTextColor(memDc, pal.accentText);
+                    RECT chkRc = row.checkRect;
+                    DrawTextW(memDc, L"\x2713", -1, &chkRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                } else {
+                    DrawRoundedBox(memDc,
+                                   row.checkRect,
+                                   checkRadius,
+                                   pal.background,
+                                   isHovered ? pal.accent : pal.textSecondary);
+                }
+
+                // Wrapped note text
+                SelectObject(memDc, itemPtr->completed ? strikeFont_ : itemFont_);
+                SetTextColor(memDc, itemPtr->completed ? pal.textSecondary : pal.textPrimary);
+                RECT txtRc = row.textRect;
+                DrawTextW(memDc,
+                          itemPtr->text.c_str(),
+                          -1,
+                          &txtRc,
+                          DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
+
+            // Interactive Windows 11 Fluent expanding scrollbar
+            const bool sbExpanded = viewModel.scrollbarHovered || viewModel.scrollbarDragging;
+            const ScrollbarMetrics sbMetrics = ScrollHelper::ComputeMetrics(
+                layout.listRect, totalH, viewModel.scrollOffset, dpi, sbExpanded);
+            ScrollHelper::PaintScrollbar(memDc,
+                                         sbMetrics,
+                                         pal.scrollTrack,
+                                         pal.scrollThumb,
+                                         pal.accent,
+                                         sbExpanded,
+                                         viewModel.scrollbarDragging);
+        }
+
+        RestoreDC(memDc, savedDc);
+    }
 
     // Right Quick-Access Sidebar (adjacent to scrollbar, icons only)
     {
@@ -1389,6 +1482,15 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
             return 1;
 
         case WM_MOUSEACTIVATE:
+            if (viewModel_.viewMode == WidgetViewMode::Scratchpad) {
+                POINT pt{};
+                if (GetCursorPos(&pt)) {
+                    ScreenToClient(hwnd, &pt);
+                    if (PointInRect(pt.x, pt.y, layout_.scratchpadBoxRect)) {
+                        return MA_ACTIVATE;
+                    }
+                }
+            }
             return MA_NOACTIVATE;
 
         case WM_NCHITTEST:
@@ -1396,8 +1498,41 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
 
         case WM_SIZE:
             RecalculateLayout();
+            SyncScratchpadEditor();
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
+
+        case WM_COMMAND: {
+            const UINT ctrlId = LOWORD(wParam);
+            const UINT code   = HIWORD(wParam);
+            if (ctrlId == kCtrlIdScratchpad && code == EN_CHANGE) {
+                if (!scratchpadEditor_.IsSuppressingNotifications()) {
+                    const std::wstring text       = scratchpadEditor_.GetText();
+                    const bool         hadContent = viewModel_.scratchpadHasContent;
+                    viewModel_.scratchpadHasContent = !text.empty();
+                    if (hadContent != viewModel_.scratchpadHasContent) {
+                        InvalidateRect(hwnd, &layout_.btnClearScratchpad, FALSE);
+                    }
+                    if (onScratchpadChanged_) {
+                        onScratchpadChanged_(text);
+                    }
+                }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        case WM_CTLCOLOREDIT: {
+            auto* dc       = reinterpret_cast<HDC>(wParam);
+            auto* editCtrl = reinterpret_cast<HWND>(lParam);
+            if (editCtrl != nullptr && editCtrl == scratchpadEditor_.GetHwnd() &&
+                !scratchpadEditor_.IsRichEdit()) {
+                SetTextColor(dc, scratchpadEditor_.GetTextColor());
+                SetBkColor(dc, scratchpadEditor_.GetBackgroundColor());
+                return reinterpret_cast<LRESULT>(scratchpadEditor_.GetBackgroundBrush());
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
 
         case WM_WINDOWPOSCHANGING: {
             if (!appliedTopmost_) {
@@ -1489,6 +1624,9 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
             return 0;
 
         case WM_MOUSEWHEEL:
+            if (viewModel_.viewMode == WidgetViewMode::Scratchpad) {
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
             HandleWheelRaw(GET_WHEEL_DELTA_WPARAM(wParam));
             return 0;
 
@@ -1606,6 +1744,7 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
                              SWP_NOACTIVATE);
             }
             RecalculateLayout();
+            SyncScratchpadEditor();
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
