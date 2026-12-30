@@ -192,28 +192,72 @@ int RunDesktopNotesTests() {
     ExpectTrue(dragSurf.PixelAt(sbCx, sbCy) == darkPal.accent,
                "DesktopNotes_DraggingThumbUsesAccentColor");
 
-    // Bottom "New Note +" button layout, hit-testing, and hover accent paint
-    ExpectTrue(layout.newNoteBtn.top > layout.listRect.bottom &&
-                   layout.newNoteBtn.bottom <= 380 &&
-                   layout.newNoteBtn.right > layout.newNoteBtn.left,
-               "DesktopNotes_NewNoteButtonBelowList");
-    const int nnCx = (layout.newNoteBtn.left + layout.newNoteBtn.right) / 2;
-    const int nnCy = (layout.newNoteBtn.top + layout.newNoteBtn.bottom) / 2;
-    ExpectTrue(DesktopNotesWidget::HitTest(nnCx, nnCy, layout, manyRows).action ==
-                   DesktopNotesAction::CreateNewNote,
-               "DesktopNotes_HitTestNewNoteButton");
+    // Right Quick-Access Sidebar adjacent to scrollbar: non-overlapping geometry, icon hit-testing, and tooltips
+    ExpectTrue(layout.sidebarRect.left > layout.listRect.right &&
+                   layout.sidebarDividerX >= layout.listRect.right &&
+                   layout.sidebarDividerX <= layout.sidebarRect.left &&
+                   layout.sidebarRect.right < 300,
+               "DesktopNotes_RightSidebarAdjacentToScrollbar");
+    ExpectTrue(sbMetrics.trackHitRect.right < layout.sidebarRect.left,
+               "DesktopNotes_ScrollbarDoesNotOverlapRightSidebar");
+    ExpectTrue(layout.btnNewTask.bottom < layout.btnNewNote.top &&
+                   layout.btnNewNote.bottom < layout.btnToggleScratchpad.top &&
+                   layout.btnToggleScratchpad.bottom < layout.btnClearScratchpad.top,
+               "DesktopNotes_RightSidebarIconsStackedCleanly");
 
-    DesktopNotesViewModel newNoteHoverVm{};
-    newNoteHoverVm.items       = &items;
-    newNoteHoverVm.systemTheme = SystemTheme::Dark;
-    newNoteHoverVm.themeMode   = WidgetThemeMode::Dark;
-    newNoteHoverVm.dpiScale    = 96;
-    newNoteHoverVm.hovered     = {DesktopNotesAction::CreateNewNote, 0};
-    DibSurface nnSurf(300, 380);
-    ExpectTrue(widget.PaintToDc(nnSurf.dc, 300, 380, newNoteHoverVm),
-               "DesktopNotes_PaintNewNoteHoverSucceeds");
-    ExpectTrue(nnSurf.PixelAt(layout.newNoteBtn.left + 4, nnCy) == darkPal.accent,
-               "DesktopNotes_NewNoteHoverUsesAccentColor");
+    auto midX = [](const RECT& r) { return (r.left + r.right) / 2; };
+    auto midY = [](const RECT& r) { return (r.top + r.bottom) / 2; };
+
+    ExpectTrue(DesktopNotesWidget::HitTest(midX(layout.btnNewTask), midY(layout.btnNewTask), layout, manyRows).action ==
+                   DesktopNotesAction::CreateNewTask,
+               "DesktopNotes_HitTestSidebarNewTask");
+    ExpectTrue(DesktopNotesWidget::HitTest(midX(layout.btnNewNote), midY(layout.btnNewNote), layout, manyRows).action ==
+                   DesktopNotesAction::CreateNewNote,
+               "DesktopNotes_HitTestSidebarNewNote");
+    ExpectTrue(DesktopNotesWidget::HitTest(midX(layout.btnToggleScratchpad),
+                                           midY(layout.btnToggleScratchpad),
+                                           layout,
+                                           manyRows)
+                       .action == DesktopNotesAction::ToggleScratchpadMode,
+               "DesktopNotes_HitTestSidebarToggleScratchpad");
+    ExpectTrue(DesktopNotesWidget::HitTest(midX(layout.btnClearScratchpad),
+                                           midY(layout.btnClearScratchpad),
+                                           layout,
+                                           manyRows,
+                                           WidgetViewMode::Tasks)
+                       .action == DesktopNotesAction::None,
+               "DesktopNotes_ClearBtnHiddenInTasksMode");
+    ExpectTrue(DesktopNotesWidget::HitTest(midX(layout.btnClearScratchpad),
+                                           midY(layout.btnClearScratchpad),
+                                           layout,
+                                           manyRows,
+                                           WidgetViewMode::Scratchpad)
+                       .action == DesktopNotesAction::ClearScratchpad,
+               "DesktopNotes_HitTestClearBtnInScratchpadMode");
+    ExpectTrue(DesktopNotesWidget::HitTest(rowCx, rowCy, layout, rows, WidgetViewMode::Scratchpad).action ==
+                   DesktopNotesAction::None,
+               "DesktopNotes_TaskRowsIgnoredInScratchpadMode");
+
+    ExpectTrue(DesktopNotesWidget::GetTooltipForAction(DesktopNotesAction::CreateNewTask,
+                                                       WidgetViewMode::Tasks) != nullptr &&
+                   DesktopNotesWidget::GetTooltipForAction(DesktopNotesAction::ToggleScratchpadMode,
+                                                           WidgetViewMode::Scratchpad) != nullptr,
+               "DesktopNotes_TooltipsProvidedForSidebarIcons");
+
+    // Hover & active accent paint checks on right sidebar icons
+    DesktopNotesViewModel spActiveVm{};
+    spActiveVm.items                = &items;
+    spActiveVm.viewMode             = WidgetViewMode::Scratchpad;
+    spActiveVm.scratchpadHasContent = true;
+    spActiveVm.systemTheme          = SystemTheme::Dark;
+    spActiveVm.themeMode            = WidgetThemeMode::Dark;
+    spActiveVm.dpiScale             = 96;
+    DibSurface spSurf(300, 380);
+    ExpectTrue(widget.PaintToDc(spSurf.dc, 300, 380, spActiveVm),
+               "DesktopNotes_PaintScratchpadSidebarActiveSucceeds");
+    ExpectTrue(spSurf.PixelAt(midX(layout.btnToggleScratchpad),
+                              layout.btnToggleScratchpad.top + 3) == darkPal.accent,
+               "DesktopNotes_ScratchpadToggleUsesAccentWhenActive");
 
     return gNotesFailures;
 }
