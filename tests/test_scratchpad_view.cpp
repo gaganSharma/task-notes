@@ -119,7 +119,16 @@ int RunScratchpadViewTests() {
     ExpectTrue(hiddenHost != nullptr, "Scratchpad_CreateHiddenHost");
     if (hiddenHost != nullptr) {
         ScratchpadView liveView;
-        ExpectTrue(liveView.Initialize(hiddenHost, GetModuleHandleW(nullptr)),
+        int            changeCallbackCount = 0;
+        std::wstring   lastCallbackText;
+        ExpectTrue(liveView.Initialize(
+                       hiddenHost,
+                       GetModuleHandleW(nullptr),
+                       {},
+                       [&](const std::wstring& txt) {
+                           ++changeCallbackCount;
+                           lastCallbackText = txt;
+                       }),
                    "Scratchpad_InitializeSucceeds");
         ScratchpadViewModel liveVm{};
         liveVm.systemTheme = SystemTheme::Dark;
@@ -133,6 +142,8 @@ int RunScratchpadViewTests() {
                    "Scratchpad_StartsEmpty");
 
         liveView.SetText(L"Temporary draft line 1\nSecond line");
+        ExpectTrue(changeCallbackCount == 0,
+                   "Scratchpad_ProgrammaticSetTextDoesNotTriggerChangeCallback");
         ExpectTrue(liveView.HasContent() &&
                        liveView.GetText() == L"Temporary draft line 1\nSecond line",
                    "Scratchpad_InMemoryTextRoundTrip");
@@ -145,11 +156,13 @@ int RunScratchpadViewTests() {
         ExpectTrue(liveView.GetText() == L"Temporary draft line 1\nSecond line",
                    "Scratchpad_PreservesTextAcrossHideShow");
 
-        // Clear resets text & stats completely
+        // Clear resets text & stats completely and notifies sync callback
         liveView.ClearContent();
         ExpectTrue(!liveView.HasContent() && liveView.GetText().empty() &&
                        liveView.LiveStats().wordCount == 0 && liveView.LiveStats().charCount == 0,
                    "Scratchpad_ClearContentWipesTextAndStats");
+        ExpectTrue(changeCallbackCount == 1 && lastCallbackText.empty(),
+                   "Scratchpad_ClearNotifiesSyncCallback");
 
         liveView.Shutdown();
         DestroyWindow(hiddenHost);

@@ -72,7 +72,8 @@ bool DashboardWindow::Initialize(HINSTANCE                          instance,
                                  BoundsChangedCallback              onBoundsChanged,
                                  NotesWorkspaceView::ActionCallback onNotesAction,
                                  NotesWorkspaceView::SaveCallback   onNotesSave,
-                                 NotesWorkspaceView::SearchCallback onNotesSearch) {
+                                 NotesWorkspaceView::SearchCallback onNotesSearch,
+                                 ScratchpadView::ChangeCallback     onScratchpadChanged) {
     instance_        = instance;
     onAction_        = std::move(onAction);
     onTodoAdd_       = std::move(onTodoAdd);
@@ -155,13 +156,17 @@ bool DashboardWindow::Initialize(HINSTANCE                          instance,
                           std::move(onNotesSave),
                           std::move(onNotesSearch));
 
-    scratchpadView_.Initialize(hwnd_, instance, [this](EditorShortcut sc) {
-        if (sc == EditorShortcut::FocusSearch) {
-            notesView_.FocusSearch();
-        } else if (sc == EditorShortcut::NewPage && onAction_) {
-            onAction_(DashboardAction::NotesNewPage, 0);
-        }
-    });
+    scratchpadView_.Initialize(
+        hwnd_,
+        instance,
+        [this](EditorShortcut sc) {
+            if (sc == EditorShortcut::FocusSearch) {
+                notesView_.FocusSearch();
+            } else if (sc == EditorShortcut::NewPage && onAction_) {
+                onAction_(DashboardAction::NotesNewPage, 0);
+            }
+        },
+        std::move(onScratchpadChanged));
     return true;
 }
 
@@ -285,6 +290,17 @@ uint64_t DashboardWindow::LoadedNotePageId() const noexcept {
 
 void DashboardWindow::ClearNotesSearch() {
     notesView_.ClearSearchInput();
+}
+
+void DashboardWindow::SetScratchpadText(const std::wstring& lfText) {
+    scratchpadView_.SetText(lfText);
+}
+
+void DashboardWindow::FocusTodoInput() const {
+    if (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Tasks &&
+        editHwnd_ != nullptr && IsWindow(editHwnd_)) {
+        SetFocus(editHwnd_);
+    }
 }
 
 void DashboardWindow::UpdateState(const DashboardViewModel& viewModel) {

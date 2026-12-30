@@ -10,6 +10,7 @@ namespace tasknotes::constants {
 inline constexpr wchar_t kAppName[]                 = L"TaskNotes";
 inline constexpr wchar_t kSentinelWindowClassName[] = L"TaskNotesSentinelWnd";
 inline constexpr wchar_t kDesktopNotesClassName[]   = L"TaskNotesDesktopCardWnd";
+inline constexpr wchar_t kWidgetTooltipClassName[]  = L"TaskNotesWidgetTooltipWnd";
 inline constexpr wchar_t kDashboardClassName[]      = L"TaskNotesDashboardWnd";
 inline constexpr wchar_t kMutexName[]               = L"Local\\TaskNotes_SingleInstance";
 inline constexpr wchar_t kTaskbarCreatedMsg[]       = L"TaskbarCreated";

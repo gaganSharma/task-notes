@@ -7,7 +7,7 @@ End-user manual for configuring and running **TaskNotes** (`v1.3.0`) on Windows 
 ## 1. Launching & System Tray
 
 Run `.\run_latest.bat` (or `build\v1.3.0\TaskNotes.exe` directly):
-- Launches the **Homescreen Tasks Notes** card cleanly at the top-right of your primary monitor (with a bottom **`New Note +`** button to create and open a new Notepad page directly).
+- Launches the **Homescreen Tasks Notes** card cleanly at the top-right of your primary monitor, complete with a slim icon-only **Right Quick-Access Sidebar** adjacent to the scrollbar (**New Task**, **New Note**, **Switch to/from Scratchpad**, and **Clear Scratchpad** in Scratchpad mode) with hover tooltips.
 - Adds a compact **TaskNotes** icon to your Windows System Tray:
   - **Left-Click**: Opens the **Tasks, Notes & Settings Dashboard**.
   - **Right-Click**: Quick access to **Open Tasks Dashboard**, **Open Scratchpad**, **Open Notes (Notepad)**, **Settings...**, **Show Homescreen Widget**, **Lock Widget Position**, **Reset Widget Position**, and **Exit TaskNotes**.
@@ -18,7 +18,7 @@ Run `.\run_latest.bat` (or `build\v1.3.0\TaskNotes.exe` directly):
 ## 2. Temporary Scratchpad (`Scratchpad`)
 
 A dedicated pageless writing tab for quick, disposable text that is **never saved permanently**:
-- **Pageless Canvas**: Click **`Scratchpad`** in the sidebar (or **Open Scratchpad** from the System Tray) to start typing immediately — no pages, titles, or files are created.
+- **Pageless Canvas**: Click **`Scratchpad`** in the Dashboard sidebar, **Open Scratchpad** from the System Tray, or the **Scratchpad toggle icon** in the Desktop Widget's Right Quick-Access Sidebar to switch the widget itself between **Tasks** and an inline **Scratchpad** canvas (synced live in memory with the Dashboard). No pages, titles, or files are created.
 - **In-Memory Only**: Content stays in RAM while switching tabs or hiding the Dashboard (`×`) to the System Tray, and is discarded automatically when you **Exit TaskNotes** or click **`Clear`**. Nothing is written to disk or the Windows Registry.
 - **Shared Editor Preferences**: Automatically follows your **Notepad Word Wrap**, **Editor Font**, **Font Size**, and **Windows 11 Theme** settings, with multi-level Undo/Redo (`Ctrl+Z`/`Ctrl+Y`) and live `Ln / Col / words / chars` stats.
 
@@ -27,7 +27,7 @@ A dedicated pageless writing tab for quick, disposable text that is **never save
 ## 3. Multi-Page Notepad & Unified Sidebar (`Notes`)
 
 Pages are merged directly into the left Application Sidebar (accessible from any tab):
-- **Create & Retrieve Pages**: Click the inline **`+`** button next to **`Notes`** (`Ctrl+N`), or click **`New Note +`** on the Desktop Homescreen Widget, to create a page; click any page card in the unified sidebar to open it immediately.
+- **Create & Retrieve Pages**: Click the inline **`+`** button next to **`Notes`** (`Ctrl+N`), or click the **New Note** icon in the Desktop Homescreen Widget's Right Quick-Access Sidebar, to create a page; click any page card in the unified sidebar to open it immediately.
 - **Search Pages**: Type in **`Search pages...`** (`Ctrl+F`) to filter across titles, previews, and full page bodies (`Esc` to clear, `Enter` to open top match).
 - **Minimalist Text Page Header**: Only the **Title input field** and **Star (`★`)** pin toggle appear above the Notepad canvas; Word Wrap, Font Family, Font Size, and Auto-Save are configured under **Settings**.
 - **Save Workflow**: Edits auto-save after **1.5 seconds** of inactivity (toggleable to Manual Only in Settings), on **`Ctrl+S`**, on page/tab switch, and on hide or exit.

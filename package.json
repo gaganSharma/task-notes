@@ -39,7 +39,7 @@
       "Configurable Desktop Layer (behind windows) or Always on Top mode",
       "Locked (static) vs. Unlocked (draggable) placement with multi-monitor clamping and Reset Position",
       "Windows 11 Auto / Dark / Light themes, configurable opacity (75/85/95/100%), and Compact/Medium/Large sizes",
-      "Wrapped multi-line note rows with direct interactive checkboxes and Pending Only / Show Completed filter",
+      "Wrapped multi-line task rows with direct interactive checkboxes, Pending Only / Show Completed filter, and an icon-only Right Quick-Access Sidebar (New Task, New Note, in-place Tasks <-> Scratchpad toggle, and Clear)",
       "Standalone resizable Sidebar Dashboard (Tasks checklist, pageless temporary Scratchpad, multi-page Notepad editor, and scrollable Settings tab)",
       "Multi-page Text Notepad editor powered by native RichEdit (msftedit.dll) in plain-text mode with multi-level Undo/Redo, debounced auto-save, Ctrl+S manual save, pinning, search, and soft-trash Undo Delete",
       "Atomic per-page UTF-8 file persistence (%LOCALAPPDATA%\\TaskNotes\\notes\\page_<id>.txt + index.tsv) with orphan recovery",
@@ -61,7 +61,7 @@
   },
   "testing": {
     "suites": 9,
-    "assertions": 188,
+    "assertions": 204,
     "runner": "tasknotes_tests.exe"
   },
   "versioning": {

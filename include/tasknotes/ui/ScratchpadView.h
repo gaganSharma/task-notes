@@ -7,6 +7,7 @@
 #include "tasknotes/ui/NotesEditorControl.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace tasknotes::ui {
@@ -56,6 +57,8 @@ class ScratchpadView {
 public:
     static constexpr UINT kCtrlIdBody = 4004;
 
+    using ChangeCallback = std::function<void(const std::wstring&)>;
+
     ScratchpadView() = default;
     ~ScratchpadView();
 
@@ -64,7 +67,8 @@ public:
 
     bool Initialize(HWND                                 hostHwnd,
                     HINSTANCE                            instance,
-                    NotesEditorControl::ShortcutCallback onShortcut = {});
+                    NotesEditorControl::ShortcutCallback onShortcut = {},
+                    ChangeCallback                       onChanged  = {});
     void Shutdown() noexcept;
 
     // Syncs visual settings, theme, bounds, and child control visibility.
@@ -113,6 +117,7 @@ private:
     HWND                                 hostHwnd_ = nullptr;
     HINSTANCE                            instance_ = nullptr;
     NotesEditorControl::ShortcutCallback onShortcut_{};
+    ChangeCallback                       onChanged_{};
     NotesEditorControl                   editorCtrl_{};
 
     ScratchpadViewModel viewModel_{};
