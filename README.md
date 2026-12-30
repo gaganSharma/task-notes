@@ -16,7 +16,7 @@ A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanen
 
 - **Permanent Windows 11 Homescreen Notes Card** — Borderless native Fluent card (`DWMWA_WINDOW_CORNER_PREFERENCE`, `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_BORDER_COLOR`, configurable `LWA_ALPHA` opacity) pinned to the desktop layer via `Progman` ownership + `HWND_BOTTOM` so it stays permanently on your Windows Homescreen behind regular apps and remains visible through **`Win + D` (Show Desktop)**.
 - **Static & Lockable Placement** — **Locked (Static)** by default so clicking checkboxes or scrolling never moves it accidentally; unlock in **Dashboard → Settings** (or the System Tray menu) to drag across monitors, with automatic multi-monitor `rcWork` clamping and one-click **Reset Pos**.
-- **Wrapped Multi-Line Notes, Smooth Scroll & Quick `New Note +`** — Long notes wrap neatly up to 3 lines with Windows 11 accent checkboxes, smooth Precision Touchpad / mouse-wheel scrolling with a draggable Fluent scrollbar, instant live two-way sync with the Tasks Dashboard (`TodoStore`), and a bottom **`New Note +`** button to create and open a fresh Notepad page in one click.
+- **Wrapped Multi-Line Tasks, Smooth Scroll & Right Quick-Access Sidebar** — Long tasks wrap neatly up to 3 lines with Windows 11 accent checkboxes, smooth Precision Touchpad / mouse-wheel scrolling with a draggable Fluent scrollbar, instant live two-way sync with the Tasks Dashboard (`TodoStore`), and an icon-only **Right Quick-Access Sidebar** adjacent to the scrollbar (with Fluent hover tooltips) for **New Task**, **New Note**, **Switch Tasks ↔ Scratchpad** (in-place widget Scratchpad synced live in RAM with the Dashboard), and **Clear Scratchpad**.
 - **Standalone Sidebar Dashboard (`Tasks` + `Scratchpad` + `Notes` Notepad + Scrollable `Settings`)** — Click **`↗`** on the homescreen widget or use the System Tray icon to open the resizable Windows 11 Dashboard:
   - **Tasks Tab**: Always-visible top direct input box (`Enter` or `✔` inserts at top), interactive checklist with strikethrough completion, hover delete (`×`), and **Clear Done**.
   - **Scratchpad Tab (Temporary Pageless Writing)**: Dedicated distraction-free plain-text canvas with a one-click **Clear** button and live `Ln / Col / words / chars` status bar. Keeps drafts strictly in RAM for the current session (surviving tab switches and hiding to tray) and discards them on exit without ever writing to disk.
@@ -29,7 +29,7 @@ A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanen
 ## Quick Start
 
 ```powershell
-# Versioned SemVer auto-build into build/v1.2.0/ + run unit tests
+# Versioned SemVer auto-build into build/v1.3.0/ + run unit tests
 powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -RunTests
 
 # Launch the latest built version listed in package.json
