@@ -7,7 +7,7 @@ End-user manual for configuring and running **TaskNotes** (`v1.5.0`) on Windows 
 ## 1. Launching & System Tray
 
 Run `.\run_latest.bat` (or `build\v1.5.0\TaskNotes.exe` directly):
-- Launches the **Homescreen Tasks Notes** card cleanly at the top-right of your primary monitor, complete with a slim icon-only **Right Quick-Access Sidebar** adjacent to the scrollbar (**New Task**, **New Note**, **Switch to/from Scratchpad**, and **Clear Scratchpad** in Scratchpad mode) with hover tooltips.
+- Launches the **Homescreen Tasks Notes** card cleanly at the top-right of your primary monitor, complete with a slim icon-only **Right Quick-Access Sidebar** adjacent to the scrollbar (**New Task** — toggles a collapsible bottom multi-line task input right inside the widget that auto-hides on submit/`Esc`/blur, **New Note**, **Switch to/from Scratchpad**, and **Clear Scratchpad** in Scratchpad mode) with hover tooltips. Both the Desktop Widget and Dashboard Tasks tab support multi-line tasks (**`Shift+Enter`** inserts a new line inside the same task; **`Enter`** or **`✓`** submits).
 - Adds a compact **TaskNotes** icon to your Windows System Tray:
   - **Left-Click**: Opens the **Tasks, Notes & Settings Dashboard**.
   - **Right-Click**: Quick access to **Open Tasks Dashboard**, **Open Scratchpad**, **Open Notes (Notepad)**, **Settings...**, **Show Homescreen Widget**, **Lock Widget Position**, **Reset Widget Position**, and **Exit TaskNotes**.
