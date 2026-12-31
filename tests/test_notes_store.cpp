@@ -90,9 +90,18 @@ int RunNotesStoreTests() {
     ExpectTrue(NotesStore::NormalizeLineEndingsToCrLf(L"a\nb\r\nc") == L"a\r\nb\r\nc",
                "Notes_NormalizeToCrLf");
 
-    // Title normalization & preview extraction
+    // Title normalization (Primary Heading H1 auto-scraping + explicit precedence) & preview extraction
     ExpectTrue(NotesStore::NormalizeTitle(L"  My\tTitle\nHere ", L"Body") == L"My Title Here",
                "Notes_NormalizeTitleSingleLine");
+    ExpectTrue(NotesStore::NormalizeTitle(L"", L"intro line\n# Primary Heading\nBody text") ==
+                   L"Primary Heading",
+               "Notes_NormalizeTitleScrapesPrimaryHeadingOverIntro");
+    ExpectTrue(NotesStore::NormalizeTitle(L"Custom Title", L"# Primary Heading\nBody text") ==
+                   L"Custom Title",
+               "Notes_NormalizeTitleExplicitOverridesPrimaryHeading");
+    ExpectTrue(NotesStore::NormalizeTitle(L"", L"# **Q4** `Release` Plan\nDetails") ==
+                   L"Q4 Release Plan",
+               "Notes_NormalizeTitleStripsInlineMarkdownInH1");
     ExpectTrue(NotesStore::NormalizeTitle(L"   ", L"\n\nFirst Body Line\nSecond") ==
                    L"First Body Line",
                "Notes_NormalizeTitleFallsBackToFirstBodyLine");
@@ -101,6 +110,10 @@ int RunNotesStoreTests() {
     ExpectTrue(NotesStore::BuildPreview(L"  Hello\n\t  world   notes!  ", 50) ==
                    L"Hello world notes!",
                "Notes_BuildPreviewCollapsesWhitespace");
+    ExpectTrue(NotesStore::BuildPreview(L"# Sprint Goals\n\nShip **markdown** & `code`",
+                                        120,
+                                        L"Sprint Goals") == L"Ship markdown & code",
+               "Notes_BuildPreviewStripsMarkdownAndSkipsTitleH1");
 
     // Text statistics (Line, Col, Words, Chars)
     const std::wstring sample = L"Hello world\nSecond line\nThird";
@@ -137,6 +150,16 @@ int RunNotesStoreTests() {
 
     ExpectTrue(store.SavePage(p1.id, L"Alpha Updated", L"Updated body\r\nContains quantum physics"),
                "Notes_SavePageSucceeds");
+
+    const auto p3 = store.CreatePage();
+    ExpectTrue(p3.title == L"Untitled Page" &&
+                   store.SavePage(p3.id, L"", L"# Auto Scraped H1\n\nClean **preview** line"),
+               "Notes_CreateUntitledAndSaveScrapesH1");
+    const auto* p3Meta = store.FindMeta(p3.id);
+    ExpectTrue(p3Meta != nullptr && p3Meta->title == L"Auto Scraped H1" &&
+                   p3Meta->preview == L"Clean preview line",
+               "Notes_SavedPageStoresScrapedH1TitleAndCleanPreview");
+    ExpectTrue(store.DeletePage(p3.id), "Notes_CleanupAutoTitleTestPage");
 
     // Pin page 1 so it stays first
     ExpectTrue(store.TogglePin(p1.id), "Notes_TogglePinSucceeds");
