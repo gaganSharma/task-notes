@@ -194,6 +194,7 @@ struct DashboardViewModel {
     model::UserConfiguration           config{};
     model::SystemTheme                 systemTheme     = model::SystemTheme::Dark;
     int                                dpiScale                  = constants::kBaseDpi;
+    int                                todoInputLines            = 1;
     int                                todoScroll                = 0;
     bool                               todoScrollbarHovered      = false;
     bool                               todoScrollbarDragging     = false;
@@ -206,6 +207,8 @@ struct DashboardViewModel {
 // Resizable Windows 11-themed Sidebar Dashboard Window (Tasks + Notes Notepad + scrollable Settings).
 class DashboardWindow {
 public:
+    static constexpr UINT kCtrlIdTodoInput = 4010;
+
     using ActionCallback        = std::function<void(DashboardAction, uint64_t)>;
     using TodoAddCallback       = std::function<void(const std::wstring&)>;
     using BoundsChangedCallback = std::function<void(int x, int y, int width, int height)>;
@@ -256,11 +259,13 @@ public:
                                                             int                 height,
                                                             int                 dpi,
                                                             model::DashboardTab activeTab,
-                                                            int                 settingsScroll = 0) noexcept;
+                                                            int                 settingsScroll = 0,
+                                                            int                 todoInputLines = 1) noexcept;
     static std::vector<DashboardTodoRowRects> ComputeTodoRows(const RECT&                        listRect,
                                                               const std::vector<todo::TodoItem>& items,
                                                               int                                scrollOffset,
-                                                              int                                dpi);
+                                                              int                                dpi,
+                                                              int*                               outTotalHeight = nullptr);
     static DashboardHitResult                 HitTest(int                                       x,
                                                       int                                       y,
                                                       model::DashboardTab                       activeTab,
@@ -277,6 +282,7 @@ private:
     void DestroyInputBrush() noexcept;
     void ApplyDwmAppearance(model::SystemTheme theme) const;
     void SyncEditControlVisibility();
+    void SyncTodoInputLines();
     void CommitTodoInput();
     void UpdateHover(int x, int y);
     void HandleWheelRaw(int rawWheelDelta);
@@ -306,6 +312,8 @@ private:
     ScrollbarMetrics                   todoScrollbar_{};
     ScrollState                        settingsScrollState_{};
     ScrollbarMetrics                   settingsScrollbar_{};
+    int                                todoInputLines_    = 1;
+    int                                todoTotalHeight_   = 0;
     bool                               scrollTimerActive_ = false;
     bool                               visible_           = false;
     bool                               trackingMouse_  = false;

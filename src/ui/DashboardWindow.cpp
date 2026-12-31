@@ -13,7 +13,8 @@ namespace {
 
 constexpr int      kBaseSidebarWidth         = 212;
 constexpr int      kBaseTodoRowH             = 36;
-constexpr int      kMaxTodoChars             = 1024;
+constexpr int      kMaxTodoChars             = 4096;
+constexpr int      kMaxTodoInputLines        = 4;
 constexpr UINT     kMsgCommitTodo            = WM_APP + 10;
 constexpr UINT_PTR kTimerSmoothScroll        = 202;
 constexpr DWORD    kDwmwaUseImmersiveDarkMode = 20;
@@ -58,6 +59,37 @@ void DrawRoundedPanel(HDC dc, const RECT& r, int radius, COLORREF fill, COLORREF
     SelectObject(dc, oldBrush);
     DeleteObject(pen);
     DeleteObject(brush);
+}
+
+int EstimateTodoRowHeight(const std::wstring& text, int textWidthPx, int dpi) noexcept {
+    const int padY      = ScaleByDpi(8, dpi);
+    const int lineH     = ScaleByDpi(18, dpi);
+    const int minRowH   = ScaleByDpi(kBaseTodoRowH, dpi);
+    const int charW     = std::max(5, ScaleByDpi(7, dpi));
+    const int charsLine = std::max(12, textWidthPx / charW);
+
+    int    totalLines = 0;
+    size_t pos        = 0;
+    while (pos <= text.size()) {
+        const size_t nl      = text.find(L'\n', pos);
+        const size_t end     = (nl == std::wstring::npos) ? text.size() : nl;
+        const size_t len     = end - pos;
+        const int    wrapped = (len == 0)
+                                   ? 1
+                                   : static_cast<int>((len + static_cast<size_t>(charsLine) - 1) /
+                                                      static_cast<size_t>(charsLine));
+        totalLines += wrapped;
+        if (totalLines >= 6) {
+            totalLines = 6;
+            break;
+        }
+        if (nl == std::wstring::npos) {
+            break;
+        }
+        pos = nl + 1;
+    }
+    totalLines = std::clamp(totalLines, 1, 6);
+    return std::max(minRowH, padY * 2 + totalLines * lineH);
 }
 
 } // namespace
@@ -132,13 +164,13 @@ bool DashboardWindow::Initialize(HINSTANCE                          instance,
     editHwnd_ = CreateWindowExW(0,
                                 L"EDIT",
                                 L"",
-                                WS_CHILD | ES_LEFT | ES_AUTOHSCROLL,
+                                WS_CHILD | ES_LEFT | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL,
                                 0,
                                 0,
                                 100,
                                 22,
                                 hwnd_,
-                                nullptr,
+                                reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kCtrlIdTodoInput)),
                                 instance,
                                 nullptr);
     if (editHwnd_ != nullptr) {
@@ -420,7 +452,8 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
                                                int                 height,
                                                int                 dpi,
                                                model::DashboardTab activeTab,
-                                               int                 settingsScroll) noexcept {
+                                               int                 settingsScroll,
+                                               int                 todoInputLines) noexcept {
     DashboardLayout layout{};
     if (width <= 0 || height <= 0) {
         return layout;
@@ -488,22 +521,25 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
     const int contentBottom = std::max(cy + ScaleByDpi(60, dpi), height - cPad);
     layout.notesBounds      = {cLeft, cPad, cRight, contentBottom};
 
-    // Tasks tab layout: direct top input + full-height checklist
+    // Tasks tab layout: full-height multi-line checklist above bottom direct input
     {
-        int       ty        = cy;
-        const int inputH    = ScaleByDpi(32, dpi);
-        const int acceptW   = ScaleByDpi(38, dpi);
-        layout.todoInputBox = {cLeft, ty, cRight - acceptW - ScaleByDpi(6, dpi), ty + inputH};
-        const int editPadX  = ScaleByDpi(8, dpi);
-        const int editPadY  = ScaleByDpi(6, dpi);
-        layout.todoEditRect = {layout.todoInputBox.left + editPadX,
-                               layout.todoInputBox.top + editPadY,
-                               layout.todoInputBox.right - editPadX,
-                               layout.todoInputBox.bottom - editPadY};
-        layout.todoAcceptBtn = {cRight - acceptW, ty, cRight, ty + inputH};
-        ty += inputH + cGap;
+        const int clampedLines = std::clamp(todoInputLines, 1, kMaxTodoInputLines);
+        const int baseInputH   = ScaleByDpi(32, dpi);
+        const int extraLineH   = ScaleByDpi(18, dpi);
+        const int inputH       = baseInputH + (clampedLines - 1) * extraLineH;
+        const int acceptW      = ScaleByDpi(38, dpi);
+        const int inputBottom  = contentBottom;
+        const int inputTop     = std::max<int>(cy + ScaleByDpi(48, dpi), inputBottom - inputH);
 
-        layout.todoListRect = {cLeft, ty, cRight, std::max(ty + ScaleByDpi(40, dpi), contentBottom)};
+        layout.todoListRect  = {cLeft, cy, cRight, std::max<int>(cy + ScaleByDpi(40, dpi), inputTop - cGap)};
+        layout.todoInputBox  = {cLeft, inputTop, cRight - acceptW - ScaleByDpi(6, dpi), inputBottom};
+        const int editPadX   = ScaleByDpi(8, dpi);
+        const int editPadY   = ScaleByDpi(6, dpi);
+        layout.todoEditRect  = {layout.todoInputBox.left + editPadX,
+                                layout.todoInputBox.top + editPadY,
+                                layout.todoInputBox.right - editPadX,
+                                layout.todoInputBox.bottom - editPadY};
+        layout.todoAcceptBtn = {cRight - acceptW, inputBottom - baseInputH, cRight, inputBottom};
     }
 
     // Scrollable Settings tab layout: all 11 Widget + Notepad customization cards
@@ -645,53 +681,77 @@ std::vector<DashboardTodoRowRects> DashboardWindow::ComputeTodoRows(
     const RECT&                        listRect,
     const std::vector<todo::TodoItem>& items,
     int                                scrollOffset,
-    int                                dpi) {
+    int                                dpi,
+    int*                               outTotalHeight) {
     std::vector<DashboardTodoRowRects> rows;
     const int                          listH = listRect.bottom - listRect.top;
     if (items.empty() || listH <= 0) {
+        if (outTotalHeight != nullptr) {
+            *outTotalHeight = 0;
+        }
         return rows;
     }
 
     const int padX      = ScaleByDpi(8, dpi);
     const int padY      = ScaleByDpi(4, dpi);
-    const int rowH      = ScaleByDpi(kBaseTodoRowH, dpi);
+    const int rowGap    = ScaleByDpi(2, dpi);
     const int checkSize = ScaleByDpi(16, dpi);
     const int delSize   = ScaleByDpi(20, dpi);
     const int scrollW   = ScrollHelper::TrackHitWidthPx(dpi) + ScaleByDpi(2, dpi);
+    const int rowRight  = std::max<int>(listRect.left + 60, listRect.right - scrollW);
+    const int textLeft  = listRect.left + padX + checkSize + ScaleByDpi(8, dpi);
+    const int delLeft   = rowRight - delSize - ScaleByDpi(4, dpi);
+    const int textW     = std::max<int>(40, delLeft - ScaleByDpi(4, dpi) - textLeft);
 
-    const int maxScroll =
-        std::max(0, static_cast<int>(items.size()) * rowH - std::max(1, listH - 2 * padY));
+    std::vector<int> heights;
+    heights.reserve(items.size());
+    int contentH = 0;
+    for (size_t i = 0; i < items.size(); ++i) {
+        const int rh = EstimateTodoRowHeight(items[i].text, textW, dpi);
+        heights.push_back(rh);
+        contentH += rh;
+        if (i + 1 < items.size()) {
+            contentH += rowGap;
+        }
+    }
+    const int totalH = contentH + 2 * padY;
+    if (outTotalHeight != nullptr) {
+        *outTotalHeight = totalH;
+    }
+
+    const int maxScroll     = std::max(0, totalH - listH);
     const int clampedScroll = std::clamp(scrollOffset, 0, maxScroll);
 
     int y = listRect.top + padY - clampedScroll;
-    for (const auto& item : items) {
+    for (size_t i = 0; i < items.size(); ++i) {
+        const int rowH      = heights[i];
         const int rowTop    = y;
         const int rowBottom = y + rowH;
-        y += rowH;
+        y += rowH + rowGap;
 
         if (rowBottom <= listRect.top + 2 || rowTop >= listRect.bottom - 2) {
             continue;
         }
 
         DashboardTodoRowRects r{};
-        r.itemId    = item.id;
+        r.itemId    = items[i].id;
         r.rowRect   = {listRect.left + 2,
                        std::max<int>(rowTop, listRect.top + 2),
-                       listRect.right - scrollW,
+                       rowRight,
                        std::min<int>(rowBottom, listRect.bottom - 2)};
-        const int cy = (rowTop + rowBottom) / 2;
+        const int cy = rowTop + ScaleByDpi(18, dpi);
         r.checkRect = {listRect.left + padX,
                        cy - checkSize / 2,
                        listRect.left + padX + checkSize,
                        cy - checkSize / 2 + checkSize};
-        r.deleteBtn = {r.rowRect.right - delSize - ScaleByDpi(4, dpi),
+        r.deleteBtn = {delLeft,
                        cy - delSize / 2,
-                       r.rowRect.right - ScaleByDpi(4, dpi),
+                       rowRight - ScaleByDpi(4, dpi),
                        cy - delSize / 2 + delSize};
-        r.textRect  = {r.checkRect.right + ScaleByDpi(8, dpi),
-                       rowTop,
-                       r.deleteBtn.left - ScaleByDpi(4, dpi),
-                       rowBottom};
+        r.textRect  = {textLeft,
+                       rowTop + ScaleByDpi(8, dpi),
+                       delLeft - ScaleByDpi(4, dpi),
+                       rowBottom - ScaleByDpi(8, dpi)};
         rows.push_back(r);
     }
     return rows;
@@ -823,13 +883,8 @@ void DashboardWindow::ApplyDwmAppearance(model::SystemTheme theme) const {
     DwmSetWindowAttribute(hwnd_, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark));
 }
 
-int DashboardWindow::ComputeTodoTotalHeight(int dpi) const noexcept {
-    if (viewModel_.todos == nullptr || viewModel_.todos->empty()) {
-        return 0;
-    }
-    const int rowH = ScaleByDpi(kBaseTodoRowH, dpi);
-    const int padY = ScaleByDpi(4, dpi);
-    return static_cast<int>(viewModel_.todos->size()) * rowH + 2 * padY;
+int DashboardWindow::ComputeTodoTotalHeight(int /*dpi*/) const noexcept {
+    return todoTotalHeight_;
 }
 
 RECT DashboardWindow::ComputeTodoScrollViewport(int dpi) const noexcept {
@@ -854,7 +909,8 @@ void DashboardWindow::RecalculateLayout() {
                             rc.bottom - rc.top,
                             dpi,
                             viewModel_.config.dashboardTab,
-                            settingsScrollState_.offset);
+                            settingsScrollState_.offset,
+                            todoInputLines_);
 
     if (viewModel_.config.dashboardTab == model::DashboardTab::Settings) {
         const int viewH = std::max<int>(1, layout_.settingsViewport.bottom - layout_.settingsViewport.top);
@@ -865,7 +921,8 @@ void DashboardWindow::RecalculateLayout() {
                                                       rc.bottom - rc.top,
                                                       dpi,
                                                       viewModel_.config.dashboardTab,
-                                                      settingsScrollState_.offset);
+                                                      settingsScrollState_.offset,
+                                                      todoInputLines_);
         }
         settingsScrollbar_ = ScrollHelper::ComputeMetrics(
             layout_.settingsViewport,
@@ -880,19 +937,47 @@ void DashboardWindow::RecalculateLayout() {
     if (viewModel_.todos != nullptr) {
         const RECT todoVp = ComputeTodoScrollViewport(dpi);
         const int  vpH    = std::max<int>(1, todoVp.bottom - todoVp.top);
-        const int  totalH = ComputeTodoTotalHeight(dpi);
-        ScrollHelper::ClampState(todoScrollState_, vpH, totalH);
-        viewModel_.todoScroll = todoScrollState_.offset;
-        todoRows_ = ComputeTodoRows(layout_.todoListRect, *viewModel_.todos, todoScrollState_.offset, dpi);
+        todoRows_ = ComputeTodoRows(
+            layout_.todoListRect, *viewModel_.todos, todoScrollState_.offset, dpi, &todoTotalHeight_);
+        ScrollHelper::ClampState(todoScrollState_, vpH, todoTotalHeight_);
+        if (viewModel_.todoScroll != todoScrollState_.offset) {
+            viewModel_.todoScroll = todoScrollState_.offset;
+            todoRows_             = ComputeTodoRows(layout_.todoListRect,
+                                                    *viewModel_.todos,
+                                                    todoScrollState_.offset,
+                                                    dpi,
+                                                    &todoTotalHeight_);
+        }
         todoScrollbar_ = ScrollHelper::ComputeMetrics(
             todoVp,
-            totalH,
+            todoTotalHeight_,
             todoScrollState_.offset,
             dpi,
             todoScrollState_.hovered || todoScrollState_.dragging);
     } else {
         todoRows_.clear();
-        todoScrollbar_ = {};
+        todoTotalHeight_ = 0;
+        todoScrollbar_   = {};
+    }
+    viewModel_.todoInputLines = todoInputLines_;
+}
+
+void DashboardWindow::SyncTodoInputLines() {
+    if (editHwnd_ == nullptr || !IsWindow(editHwnd_)) {
+        return;
+    }
+    const int lineCount =
+        std::clamp<int>(static_cast<int>(SendMessageW(editHwnd_, EM_GETLINECOUNT, 0, 0)),
+                        1,
+                        kMaxTodoInputLines);
+    if (lineCount != todoInputLines_) {
+        todoInputLines_           = lineCount;
+        viewModel_.todoInputLines = todoInputLines_;
+        if (visible_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+            RecalculateLayout();
+            SyncEditControlVisibility();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
     }
 }
 
@@ -954,6 +1039,7 @@ void DashboardWindow::CommitTodoInput() {
     buf.resize(static_cast<size_t>(len));
 
     SetWindowTextW(editHwnd_, L"");
+    SyncTodoInputLines();
     if (onTodoAdd_) {
         onTodoAdd_(buf);
     }
@@ -972,8 +1058,12 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
     EnsureFonts(dpi);
 
     const DashboardPalette pal    = GetPaletteForTheme(viewModel.systemTheme);
-    const DashboardLayout  layout = ComputeLayout(
-        width, height, dpi, viewModel.config.dashboardTab, viewModel.settingsScroll);
+    const DashboardLayout  layout = ComputeLayout(width,
+                                                  height,
+                                                  dpi,
+                                                  viewModel.config.dashboardTab,
+                                                  viewModel.settingsScroll,
+                                                  viewModel.todoInputLines);
 
     HDC     memDc  = CreateCompatibleDC(targetDc);
     HBITMAP memBmp = CreateCompatibleBitmap(targetDc, width, height);
@@ -1125,10 +1215,10 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
             RECT emptyRc = layout.todoListRect;
             emptyRc.top += ScaleByDpi(24, dpi);
             DrawTextW(memDc,
-                      L"No tasks yet. Type a note above and press Enter.",
+                      L"No tasks yet. Type a task below and press Enter (Shift+Enter for new line).",
                       -1,
                       &emptyRc,
-                      DT_CENTER | DT_SINGLELINE);
+                      DT_CENTER | DT_WORDBREAK);
         } else {
             const int savedTodoDc = SaveDC(memDc);
             IntersectClipRect(memDc,
@@ -1137,8 +1227,9 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
                               layout.todoListRect.right - 1,
                               layout.todoListRect.bottom - 1);
 
-            const auto rows = ComputeTodoRows(
-                layout.todoListRect, *viewModel.todos, viewModel.todoScroll, dpi);
+            int        todoTotalH = 0;
+            const auto rows       = ComputeTodoRows(
+                layout.todoListRect, *viewModel.todos, viewModel.todoScroll, dpi, &todoTotalH);
             const int checkRadius = ScaleByDpi(4, dpi);
 
             for (const auto& row : rows) {
@@ -1179,7 +1270,7 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
                           itemPtr->text.c_str(),
                           -1,
                           &txtRc,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                          DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
 
                 if (rowHovered) {
                     const bool delHover =
@@ -1198,15 +1289,12 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
             }
 
             // Draggable Windows 11 Fluent scrollbar for Tasks list
-            const int  todoPadY   = ScaleByDpi(4, dpi);
-            const RECT todoVp     = {layout.todoListRect.left + 2,
-                                     layout.todoListRect.top + todoPadY,
-                                     layout.todoListRect.right - ScaleByDpi(2, dpi),
-                                     std::max<int>(layout.todoListRect.top + todoPadY + 1,
-                                                   layout.todoListRect.bottom - todoPadY)};
-            const int  todoTotalH = static_cast<int>(viewModel.todos->size()) *
-                                        ScaleByDpi(kBaseTodoRowH, dpi) +
-                                    2 * todoPadY;
+            const int  todoPadY  = ScaleByDpi(4, dpi);
+            const RECT todoVp    = {layout.todoListRect.left + 2,
+                                    layout.todoListRect.top + todoPadY,
+                                    layout.todoListRect.right - ScaleByDpi(2, dpi),
+                                    std::max<int>(layout.todoListRect.top + todoPadY + 1,
+                                                  layout.todoListRect.bottom - todoPadY)};
             const bool todoSbExp = viewModel.todoScrollbarHovered || viewModel.todoScrollbarDragging;
             const ScrollbarMetrics todoSb = ScrollHelper::ComputeMetrics(
                 todoVp, todoTotalH, viewModel.todoScroll, dpi, todoSbExp);
@@ -1456,16 +1544,45 @@ LRESULT CALLBACK DashboardWindow::EditSubclassProc(HWND   hwnd,
     auto* self = reinterpret_cast<DashboardWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (self != nullptr && msg == WM_KEYDOWN) {
         if (wParam == VK_RETURN) {
+            const bool shiftDown = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (shiftDown) {
+                SendMessageW(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"\r\n"));
+                self->SyncTodoInputLines();
+                return 0;
+            }
             PostMessageW(self->hwnd_, kMsgCommitTodo, 0, 0);
             return 0;
         }
         if (wParam == VK_ESCAPE) {
             SetWindowTextW(hwnd, L"");
+            self->SyncTodoInputLines();
             return 0;
         }
     }
     if (self != nullptr && msg == WM_CHAR && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
         return 0;
+    }
+    if (self != nullptr && msg == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 && GetFocus() != hwnd) {
+        const LRESULT res = (self->origEditProc_ != nullptr)
+                                ? CallWindowProcW(self->origEditProc_, hwnd, msg, wParam, lParam)
+                                : DefWindowProcW(hwnd, msg, wParam, lParam);
+        HDC dc = GetDC(hwnd);
+        if (dc != nullptr) {
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const DashboardPalette pal = GetPaletteForTheme(self->viewModel_.systemTheme);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, pal.textSecondary);
+            HGDIOBJ oldF = (self->smallFont_ != nullptr) ? SelectObject(dc, self->smallFont_) : nullptr;
+            DrawTextW(dc,
+                      L"Add a task... (Enter to add, Shift+Enter for new line)",
+                      -1,
+                      &rc,
+                      DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (oldF != nullptr) SelectObject(dc, oldF);
+            ReleaseDC(hwnd, dc);
+        }
+        return res;
     }
     if (self != nullptr && self->origEditProc_ != nullptr) {
         return CallWindowProcW(self->origEditProc_, hwnd, msg, wParam, lParam);
@@ -1522,6 +1639,10 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             return 0;
 
         case WM_COMMAND:
+            if (LOWORD(wParam) == kCtrlIdTodoInput && HIWORD(wParam) == EN_CHANGE) {
+                SyncTodoInputLines();
+                return 0;
+            }
             if (notesView_.HandleCommand(wParam, lParam) ||
                 scratchpadView_.HandleCommand(wParam, lParam)) {
                 return 0;
@@ -1592,6 +1713,7 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             RECT        rc{};
             GetClientRect(hwnd, &rc);
             DashboardViewModel paintVm           = viewModel_;
+            paintVm.todoInputLines               = todoInputLines_;
             paintVm.todoScroll                   = todoScrollState_.offset;
             paintVm.todoScrollbarHovered         = todoScrollState_.hovered;
             paintVm.todoScrollbarDragging        = todoScrollState_.dragging;
