@@ -29,7 +29,9 @@ A dedicated pageless writing tab for quick, disposable text that is **never save
 Pages are merged directly into the left Application Sidebar (accessible from any tab):
 - **Create & Retrieve Pages**: Click the inline **`+`** button next to **`Notes`** (`Ctrl+N`), or click the **New Note** icon in the Desktop Homescreen Widget's Right Quick-Access Sidebar, to create a page; click any page card in the unified sidebar to open it immediately.
 - **Search Pages**: Type in **`Search pages...`** (`Ctrl+F`) to filter across titles, previews, and full page bodies (`Esc` to clear, `Enter` to open top match).
-- **Minimalist Text Page Header**: Only the **Title input field** and **Star (`★`)** pin toggle appear above the Notepad canvas; Word Wrap, Font Family, Font Size, and Auto-Save are configured under **Settings**.
+- **Live Markdown Formatting & Shortcuts**: Notes Pages format Markdown visually as you type — scaled bold headings (`#`, `##`, `###` and Setext `===`/`---`), `**bold**`, `*italic*`, `~~strikethrough~~`, monospace `` `inline code` `` and fenced ` ``` ` code blocks, `[links](url)`, `> blockquotes`, bullet/numbered lists, and `- [ ]` / `- [x]` checklists — while saving clean, lossless UTF-8 text to disk (toggleable to Plain Text in Settings). Shortcuts: **`Ctrl+B`** (Bold), **`Ctrl+I`** (Italic), **`Ctrl+E`** (Inline Code), **`Ctrl+Shift+X`** (Strikethrough), **`Ctrl+1`/`2`/`3`** (H1–H3 heading toggle).
+- **Auto-Scraped Title from Primary Heading (`# H1`)**: New pages start with an empty **`Page title...`** placeholder; writing a Primary Heading (`# My Title`) automatically scrapes and syncs it as the page title until you manually type an explicit custom title (clearing the Title box re-enables auto-scraping).
+- **Minimalist Text Page Header**: Only the **Title input field** and **Star (`★`)** pin toggle appear above the Notepad canvas; Word Wrap, Font Family, Font Size, Auto-Save, and Markdown Formatting are configured under **Settings**.
 - **Save Workflow**: Edits auto-save after **1.5 seconds** of inactivity (toggleable to Manual Only in Settings), on **`Ctrl+S`**, on page/tab switch, and on hide or exit.
 - **Safe Delete & Undo**: Hover any page in the sidebar and click **`×`** to move it to `.trash\`, with a one-click **Page deleted — Undo** restore banner.
 
@@ -37,7 +39,7 @@ Pages are merged directly into the left Application Sidebar (accessible from any
 
 ## 4. Dashboard → Settings Reference
 
-Open the Dashboard and select **Settings** in the bottom-left sidebar (scroll with the mouse wheel to view all 11 cards):
+Open the Dashboard and select **Settings** in the bottom-left sidebar (scroll with the mouse wheel to view all 12 cards):
 
 | Setting Card | Options | Default |
 | :--- | :--- | :--- |
@@ -52,12 +54,13 @@ Open the Dashboard and select **Settings** in the bottom-left sidebar (scroll wi
 | **Notepad Word Wrap** | `Wrap Lines` \| `No Wrap` | `Wrap Lines` |
 | **Notepad Editor Font** | `Segoe UI` \| `Monospace` | `Segoe UI` |
 | **Notepad Font Size** | `Small (9pt)` \| `Medium (10pt)` \| `Large (12pt)` | `Medium (10pt)` |
+| **Notepad Markdown** | `Formatted` \| `Plain Text` | `Formatted` |
 
 ---
 
 ## 5. Storage & Registry Reference
 
-- **Preferences**: Stored as `REG_DWORD` values under `HKCU\Software\TaskNotes` (`WidgetEnabled`, `WidgetTheme`, `WidgetLocked`, `WidgetTopmost`, `WidgetOpacityPct`, `WidgetSize`, `WidgetShowCompleted`, `WidgetPosX`, `WidgetPosY`, `DashboardTab`, `DashboardX`, `DashboardY`, `DashboardWidth`, `DashboardHeight`, `ActiveNotePageId`, `NotesWordWrap`, `NotesAutoSave`, `NotesMonospace`, `NotesFontSizePt`, `NotesSidebarCollapsed`).
+- **Preferences**: Stored as `REG_DWORD` values under `HKCU\Software\TaskNotes` (`WidgetEnabled`, `WidgetTheme`, `WidgetLocked`, `WidgetTopmost`, `WidgetOpacityPct`, `WidgetSize`, `WidgetShowCompleted`, `WidgetPosX`, `WidgetPosY`, `DashboardTab`, `DashboardX`, `DashboardY`, `DashboardWidth`, `DashboardHeight`, `ActiveNotePageId`, `NotesWordWrap`, `NotesAutoSave`, `NotesMonospace`, `NotesFontSizePt`, `NotesSidebarCollapsed`, `NotesMarkdown`).
 - **Tasks File**: Saved as escaped UTF-8 TSV at `%LOCALAPPDATA%\TaskNotes\todos.tsv` (automatically migrated from `%LOCALAPPDATA%\NetSpeedTaskbar\todos.tsv` on first run if present).
 - **Notes Pages**: Saved as atomic UTF-8 plain-text files (`page_000001.txt`, …) with a fast `index.tsv` manifest under `%LOCALAPPDATA%\TaskNotes\notes\` (soft-deleted pages stored in `.trash\`).
 - **Startup**: `TaskNotes` never writes to `CurrentVersion\Run`. To start at Windows sign-in, place a shortcut to `run_latest.bat` (or `TaskNotes.exe`) inside `shell:startup`.
