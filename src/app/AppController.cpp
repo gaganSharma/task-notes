@@ -483,9 +483,15 @@ void AppController::OnDesktopNotesAction(ui::DesktopNotesAction action, uint64_t
                           ? model::DashboardTab::Scratchpad
                           : model::DashboardTab::Tasks);
     } else if (action == ui::DesktopNotesAction::CreateNewTask) {
-        OpenDashboard(model::DashboardTab::Tasks);
-        dashboardWindow_.FocusTodoInput();
+        if (widgetViewMode_ != ui::WidgetViewMode::Tasks) {
+            widgetViewMode_ = ui::WidgetViewMode::Tasks;
+            RefreshAllViews();
+            desktopWidget_.ShowTaskInput();
+        } else {
+            desktopWidget_.ToggleTaskInput();
+        }
     } else if (action == ui::DesktopNotesAction::ToggleScratchpadMode) {
+        desktopWidget_.HideTaskInput(false);
         widgetViewMode_ = (widgetViewMode_ == ui::WidgetViewMode::Tasks)
                               ? ui::WidgetViewMode::Scratchpad
                               : ui::WidgetViewMode::Tasks;
@@ -822,7 +828,8 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
         instance,
         [this](ui::DesktopNotesAction act, uint64_t id) { OnDesktopNotesAction(act, id); },
         [this](int x, int y) { OnDesktopNotesMoved(x, y); },
-        [this](const std::wstring& txt) { OnWidgetScratchpadChanged(txt); });
+        [this](const std::wstring& txt) { OnWidgetScratchpadChanged(txt); },
+        [this](const std::wstring& txt) { OnTodoAdded(txt); });
 
     dashboardWindow_.Initialize(
         instance,

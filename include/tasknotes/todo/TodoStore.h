@@ -46,6 +46,7 @@ public:
 
     // Pure helpers (unit-testable without disk I/O):
     static std::wstring          TrimWhitespace(const std::wstring& text);
+    static std::wstring          NormalizeLineEndings(const std::wstring& text);
     static std::string           Serialize(const std::vector<TodoItem>& items);
     static std::vector<TodoItem> Deserialize(const std::string& content);
     static std::wstring          ResolveDefaultStoragePath();

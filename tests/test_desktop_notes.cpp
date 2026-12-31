@@ -268,9 +268,74 @@ int RunDesktopNotesTests() {
     ExpectTrue(widget.PaintToDc(spLightSurf.dc, 300, 380, spActiveVm),
                "DesktopNotes_PaintScratchpadLightSucceeds");
 
-    // Live Win32 widget smoke test: embedded in-memory Scratchpad survives Tasks <-> Scratchpad toggle
+    // Multi-line task with explicit '\n' newlines produces taller card row
+    std::vector<TodoItem> mlItems = {
+        {10, L"Short task", false},
+        {11, L"Line 1\nLine 2\nLine 3", false},
+    };
+    const auto mlPtrs = DesktopNotesWidget::FilterItems(mlItems, false);
+    const auto mlRows = DesktopNotesWidget::ComputeNoteRows(layout.listRect, mlPtrs, 0, 96);
+    ExpectTrue(mlRows.size() == 2 &&
+                   (mlRows[1].rowRect.bottom - mlRows[1].rowRect.top) >
+                       (mlRows[0].rowRect.bottom - mlRows[0].rowRect.top),
+               "DesktopNotes_MultiLineTaskRowTallerThanSingleLine");
+
+    // Collapsible bottom New Task input bar layout, auto-grow, hit-testing, tooltip & paint
+    const auto inputLayout1 = DesktopNotesWidget::ComputeLayout(300, 380, 96, true, 1);
+    const auto inputLayout3 = DesktopNotesWidget::ComputeLayout(300, 380, 96, true, 3);
+    ExpectTrue(inputLayout1.taskInputBox.top > inputLayout1.listRect.bottom &&
+                   inputLayout1.taskAcceptBtn.left > inputLayout1.taskInputBox.right &&
+                   inputLayout1.taskAcceptBtn.right < inputLayout1.sidebarRect.left &&
+                   inputLayout1.listRect.bottom < layout.listRect.bottom,
+               "DesktopNotes_CollapsibleTaskInputBelowListLeftOfSidebar");
+    ExpectTrue((inputLayout3.taskInputBox.bottom - inputLayout3.taskInputBox.top) >
+                       (inputLayout1.taskInputBox.bottom - inputLayout1.taskInputBox.top) &&
+                   inputLayout3.taskInputBox.bottom == inputLayout1.taskInputBox.bottom,
+               "DesktopNotes_CollapsibleTaskInputGrowsUpward");
+    ExpectTrue(DesktopNotesWidget::HitTest(midX(inputLayout1.taskAcceptBtn),
+                                           midY(inputLayout1.taskAcceptBtn),
+                                           inputLayout1,
+                                           rows,
+                                           WidgetViewMode::Tasks,
+                                           true)
+                       .action == DesktopNotesAction::AcceptTaskInput,
+               "DesktopNotes_HitTestAcceptTaskInputWhenVisible");
+    ExpectTrue(DesktopNotesWidget::HitTest(midX(inputLayout1.taskAcceptBtn),
+                                           midY(inputLayout1.taskAcceptBtn),
+                                           inputLayout1,
+                                           rows,
+                                           WidgetViewMode::Tasks,
+                                           false)
+                       .action == DesktopNotesAction::None,
+               "DesktopNotes_AcceptTaskInputIgnoredWhenHidden");
+    ExpectTrue(std::wstring(DesktopNotesWidget::GetTooltipForAction(
+                   DesktopNotesAction::CreateNewTask, WidgetViewMode::Tasks, true)) ==
+                   L"Close New Task",
+               "DesktopNotes_TooltipUpdatesWhenTaskInputVisible");
+
+    DesktopNotesViewModel inputVm{};
+    inputVm.items            = &items;
+    inputVm.taskInputVisible = true;
+    inputVm.taskInputLines   = 2;
+    inputVm.systemTheme      = SystemTheme::Dark;
+    inputVm.themeMode        = WidgetThemeMode::Dark;
+    inputVm.dpiScale         = 96;
+    DibSurface inputSurf(300, 380);
+    ExpectTrue(widget.PaintToDc(inputSurf.dc, 300, 380, inputVm),
+               "DesktopNotes_PaintWithTaskInputVisibleSucceeds");
+    ExpectTrue(inputSurf.PixelAt(midX(inputLayout1.btnNewTask), inputLayout1.btnNewTask.top + 3) ==
+                   darkPal.accent,
+               "DesktopNotes_NewTaskIconUsesAccentWhenInputOpen");
+
+    // Live Win32 widget smoke test: embedded Scratchpad & collapsible inline New Task input
     DesktopNotesWidget liveWidget;
-    ExpectTrue(liveWidget.Initialize(GetModuleHandleW(nullptr), {}),
+    std::wstring       addedTaskText;
+    ExpectTrue(liveWidget.Initialize(
+                   GetModuleHandleW(nullptr),
+                   {},
+                   {},
+                   {},
+                   [&](const std::wstring& txt) { addedTaskText = txt; }),
                "DesktopNotes_LiveInitializeCreatesScratchpadEditor");
     ExpectTrue(liveWidget.GetScratchpadText().empty(),
                "DesktopNotes_LiveScratchpadStartsEmpty");
@@ -280,6 +345,23 @@ int RunDesktopNotesTests() {
     liveWidget.SetScratchpadText(L"");
     ExpectTrue(liveWidget.GetScratchpadText().empty(),
                "DesktopNotes_LiveScratchpadClearEmptiesText");
+
+    ExpectTrue(!liveWidget.IsTaskInputVisible(), "DesktopNotes_TaskInputHiddenByDefault");
+    liveWidget.ShowTaskInput();
+    ExpectTrue(liveWidget.IsTaskInputVisible(), "DesktopNotes_ShowTaskInputRevealsControl");
+    HWND taskEdit = GetDlgItem(liveWidget.GetHwnd(), DesktopNotesWidget::kCtrlIdTaskInput);
+    ExpectTrue(taskEdit != nullptr, "DesktopNotes_TaskInputControlAccessible");
+    if (taskEdit != nullptr) {
+        SetWindowTextW(taskEdit, L"Widget line 1\r\nWidget line 2");
+        liveWidget.CommitTaskInput();
+        ExpectTrue(!liveWidget.IsTaskInputVisible() &&
+                       addedTaskText == L"Widget line 1\r\nWidget line 2",
+                   "DesktopNotes_CommitTaskInputSubmitsAndAutoHides");
+    }
+    liveWidget.ToggleTaskInput();
+    ExpectTrue(liveWidget.IsTaskInputVisible(), "DesktopNotes_ToggleTaskInputOpens");
+    liveWidget.ToggleTaskInput();
+    ExpectTrue(!liveWidget.IsTaskInputVisible(), "DesktopNotes_ToggleTaskInputCloses");
     liveWidget.Shutdown();
 
     return gNotesFailures;

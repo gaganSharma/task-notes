@@ -143,6 +143,22 @@ std::wstring TodoStore::TrimWhitespace(const std::wstring& text) {
     return text.substr(start, end - start);
 }
 
+std::wstring TodoStore::NormalizeLineEndings(const std::wstring& text) {
+    std::wstring out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == L'\r') {
+            out.push_back(L'\n');
+            if (i + 1 < text.size() && text[i + 1] == L'\n') {
+                ++i;
+            }
+        } else {
+            out.push_back(text[i]);
+        }
+    }
+    return out;
+}
+
 std::string TodoStore::Serialize(const std::vector<TodoItem>& items) {
     std::ostringstream oss;
     for (const auto& item : items) {
@@ -187,7 +203,8 @@ std::vector<TodoItem> TodoStore::Deserialize(const std::string& content) {
 
         const std::string doneStr = line.substr(tab1 + 1, tab2 - tab1 - 1);
         item.completed            = (doneStr == "1");
-        item.text                 = TrimWhitespace(Utf8ToWide(UnescapeField(line.substr(tab2 + 1))));
+        item.text =
+            NormalizeLineEndings(TrimWhitespace(Utf8ToWide(UnescapeField(line.substr(tab2 + 1)))));
 
         if (!item.text.empty()) {
             result.push_back(std::move(item));
@@ -286,7 +303,7 @@ bool TodoStore::Save() const {
 }
 
 uint64_t TodoStore::AddTask(const std::wstring& rawText) {
-    const std::wstring trimmed = TrimWhitespace(rawText);
+    const std::wstring trimmed = NormalizeLineEndings(TrimWhitespace(rawText));
     if (trimmed.empty()) {
         return 0;
     }

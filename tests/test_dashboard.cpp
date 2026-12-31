@@ -72,10 +72,20 @@ int RunDashboardTests() {
                "Dashboard_DefaultSize780x540");
     ExpectTrue(centered.left > 500 && centered.top > 200, "Dashboard_CenteredWhenUnset");
 
-    // Tasks tab layout & hit-testing (including unified sidebar Pages region + inline "+" button)
-    const auto tasksLayout = DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Tasks, 0);
+    // Tasks tab layout & hit-testing (bottom multi-line input + unified sidebar Pages region)
+    const auto tasksLayout = DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Tasks, 0, 1);
     ExpectTrue(tasksLayout.todoEditRect.right > tasksLayout.todoEditRect.left,
                "Dashboard_DirectTodoInputPresent");
+    ExpectTrue(tasksLayout.todoInputBox.top > tasksLayout.todoListRect.bottom &&
+                   tasksLayout.todoListRect.top > tasksLayout.headerRect.bottom,
+               "Dashboard_TodoInputPositionedAtBottomBelowList");
+    const auto tasksMultiLayout =
+        DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Tasks, 0, 3);
+    ExpectTrue((tasksMultiLayout.todoInputBox.bottom - tasksMultiLayout.todoInputBox.top) >
+                       (tasksLayout.todoInputBox.bottom - tasksLayout.todoInputBox.top) &&
+                   tasksMultiLayout.todoInputBox.bottom == tasksLayout.todoInputBox.bottom &&
+                   tasksMultiLayout.todoListRect.bottom < tasksLayout.todoListRect.bottom,
+               "Dashboard_MultiLineInputGrowsUpwardFromBottom");
     ExpectTrue(tasksLayout.tabScratchpadBtn.top > tasksLayout.tabTasksBtn.bottom &&
                    tasksLayout.tabNotesBtn.top > tasksLayout.tabScratchpadBtn.bottom,
                "Dashboard_ScratchpadTabBetweenTasksAndNotes");
@@ -112,9 +122,15 @@ int RunDashboardTests() {
     std::vector<TodoItem> items = {
         {10, L"Review Windows 11 desktop notes", false},
         {11, L"Ship v1.0.0", true},
+        {12, L"Multi-line task\nSecond line\nThird line", false},
     };
-    const auto rows = DashboardWindow::ComputeTodoRows(tasksLayout.todoListRect, items, 0, 96);
-    ExpectTrue(rows.size() == 2, "Dashboard_ComputesTodoRows");
+    int        todoTotalH = 0;
+    const auto rows       = DashboardWindow::ComputeTodoRows(
+        tasksLayout.todoListRect, items, 0, 96, &todoTotalH);
+    ExpectTrue(rows.size() == 3 && todoTotalH > 0, "Dashboard_ComputesTodoRows");
+    ExpectTrue((rows[2].rowRect.bottom - rows[2].rowRect.top) >
+                   (rows[0].rowRect.bottom - rows[0].rowRect.top),
+               "Dashboard_MultiLineTodoRowTallerThanSingleLine");
 
     const int delCx = (rows[0].deleteBtn.left + rows[0].deleteBtn.right) / 2;
     const int delCy = (rows[0].deleteBtn.top + rows[0].deleteBtn.bottom) / 2;
