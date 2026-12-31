@@ -1,4 +1,8 @@
+#include "tasknotes/core/Platform.h"
 #include "tasknotes/notes/MarkdownParser.h"
+#include "tasknotes/ui/NotesEditorControl.h"
+
+#include <richedit.h>
 
 #include <algorithm>
 #include <iostream>
@@ -146,6 +150,64 @@ int RunMarkdownTests() {
     ExpectTrue(h2 == L"first\n## second" && nc == 11, "Markdown_ToggleHeadingSwitchesToH2");
     const std::wstring hOff = MarkdownParser::ToggleHeadingLevel(h2, nc, 2, nc);
     ExpectTrue(hOff == L"first\nsecond" && nc == 8, "Markdown_ToggleHeadingRemovesSameLevel");
+
+    // 6. Live Win32 NotesEditorControl RichEdit Markdown styling & lossless plain-text GetText test
+    HWND hiddenHost = CreateWindowExW(
+        0, L"STATIC", L"", WS_POPUP, 0, 0, 400, 300, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    ExpectTrue(hiddenHost != nullptr, "MarkdownEditor_CreateHiddenHost");
+    if (hiddenHost != nullptr) {
+        tasknotes::ui::NotesEditorControl editor;
+        ExpectTrue(editor.Initialize(hiddenHost, GetModuleHandleW(nullptr), 4200),
+                   "MarkdownEditor_InitializeSucceeds");
+        editor.SetMarkdownEnabled(true);
+        editor.ApplyFont(10, 96, false);
+        editor.ApplyTheme(tasknotes::model::SystemTheme::Dark, RGB(38, 38, 42), RGB(246, 246, 248));
+
+        const std::wstring mdSample = L"# Main Title\nSome **bold** and `code` text";
+        editor.SetText(mdSample);
+        ExpectTrue(editor.GetText() == mdSample, "MarkdownEditor_LosslessPlainTextRoundTrip");
+
+        if (editor.IsRichEdit()) {
+            // Query default height vs H1 heading height + bold flag
+            CHARFORMAT2W defCf{};
+            defCf.cbSize = sizeof(CHARFORMAT2W);
+            SendMessageW(editor.GetHwnd(), EM_GETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&defCf));
+
+            CHARRANGE h1Sel{2, 6}; // "Main" inside "# Main Title"
+            SendMessageW(editor.GetHwnd(), EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&h1Sel));
+            CHARFORMAT2W h1Cf{};
+            h1Cf.cbSize = sizeof(CHARFORMAT2W);
+            SendMessageW(editor.GetHwnd(), EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&h1Cf));
+            ExpectTrue((h1Cf.dwEffects & CFE_BOLD) != 0 && h1Cf.yHeight > defCf.yHeight,
+                       "MarkdownEditor_AppliesH1SizeAndBold");
+
+            const size_t boldPos = mdSample.find(L"bold");
+            CHARRANGE    boldSel{static_cast<LONG>(boldPos), static_cast<LONG>(boldPos + 4)};
+            SendMessageW(editor.GetHwnd(), EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&boldSel));
+            CHARFORMAT2W boldCf{};
+            boldCf.cbSize = sizeof(CHARFORMAT2W);
+            SendMessageW(editor.GetHwnd(), EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&boldCf));
+            ExpectTrue((boldCf.dwEffects & CFE_BOLD) != 0,
+                       "MarkdownEditor_AppliesBoldAtExactMultiLineOffset");
+
+            const size_t codePos = mdSample.find(L"code");
+            CHARRANGE    codeSel{static_cast<LONG>(codePos), static_cast<LONG>(codePos + 4)};
+            SendMessageW(editor.GetHwnd(), EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&codeSel));
+            CHARFORMAT2W codeCf{};
+            codeCf.cbSize = sizeof(CHARFORMAT2W);
+            SendMessageW(editor.GetHwnd(), EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&codeCf));
+            ExpectTrue(std::wstring(codeCf.szFaceName) == L"Consolas",
+                       "MarkdownEditor_AppliesMonospaceToInlineCode");
+
+            // Toggle back to plain text preserves text cleanly
+            editor.SetMarkdownEnabled(false);
+            ExpectTrue(!editor.IsMarkdownEnabled() && editor.GetText() == mdSample,
+                       "MarkdownEditor_DisableMarkdownPreservesText");
+        }
+
+        editor.Shutdown();
+        DestroyWindow(hiddenHost);
+    }
 
     return gMarkdownFailures;
 }

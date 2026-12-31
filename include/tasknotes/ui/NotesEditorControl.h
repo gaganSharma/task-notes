@@ -50,6 +50,9 @@ public:
     void ApplyTheme(model::SystemTheme theme, COLORREF bgColor, COLORREF textColor);
     void ApplyFont(int pointSize, int dpi, bool monospace);
     void SetWordWrap(bool wrap);
+    void SetMarkdownEnabled(bool enabled);
+    bool IsMarkdownEnabled() const noexcept;
+    void RefreshMarkdownFormatting(bool immediate = false);
     void SetBounds(const RECT& rect);
     void SetVisible(bool visible);
     void Focus() const;
@@ -71,6 +74,10 @@ private:
     void ApplyScrollbarTheme(model::SystemTheme theme) const;
     void ApplyCharColor() const;
     void ApplyInnerMargins() const;
+    void ApplyMarkdownFormatting();
+    void CancelMarkdownTimer() noexcept;
+    void ApplyInlineShortcut(const std::wstring& marker);
+    void ApplyHeadingShortcut(int level);
     void DestroyFont() noexcept;
     void DestroyBrush() noexcept;
 
@@ -86,15 +93,18 @@ private:
     bool    usingRichEdit_  = false;
     HWND    hwnd_           = nullptr;
     WNDPROC origProc_       = nullptr;
+    void*   textDoc_        = nullptr; // ITextDocument* acquired via EM_GETOLEINTERFACE
 
-    HFONT    font_            = nullptr;
-    int      fontPointSize_   = constants::kDefaultNotesFontPt;
-    int      fontDpi_         = 0;
-    bool     fontMonospace_   = false;
-    bool     wordWrap_        = true;
-    bool     visible_         = false;
-    RECT     lastBounds_      = {0, 0, 0, 0};
-    HFONT    lastAppliedFont_ = nullptr;
+    HFONT    font_                 = nullptr;
+    int      fontPointSize_        = constants::kDefaultNotesFontPt;
+    int      fontDpi_              = 0;
+    bool     fontMonospace_        = false;
+    bool     wordWrap_             = true;
+    bool     markdownEnabled_      = false;
+    bool     markdownTimerActive_  = false;
+    bool     visible_              = false;
+    RECT     lastBounds_           = {0, 0, 0, 0};
+    HFONT    lastAppliedFont_      = nullptr;
 
     model::SystemTheme theme_     = model::SystemTheme::Dark;
     COLORREF           bgColor_   = RGB(38, 38, 42);
