@@ -131,6 +131,9 @@ bool NotesWorkspaceView::Initialize(HWND           hostHwnd,
 
     const bool editorOk = editorCtrl_.Initialize(
         hostHwnd_, instance_, kCtrlIdBody, [this](EditorShortcut sc) { OnShortcut(sc); });
+    if (editorOk) {
+        editorCtrl_.SetMarkdownEnabled(viewModel_.markdownEnabled);
+    }
     return searchEditHwnd_ != nullptr && titleEditHwnd_ != nullptr && editorOk;
 }
 
@@ -164,11 +167,12 @@ void NotesWorkspaceView::Shutdown() noexcept {
 
     DestroyInputBrush();
     DestroyFonts();
-    hostHwnd_      = nullptr;
-    loadedPageId_  = 0;
-    dirty_         = false;
-    searchVisible_ = false;
-    titleVisible_  = false;
+    hostHwnd_         = nullptr;
+    loadedPageId_     = 0;
+    dirty_            = false;
+    hasExplicitTitle_ = false;
+    searchVisible_    = false;
+    titleVisible_     = false;
 }
 
 NotesPalette NotesWorkspaceView::GetPaletteForTheme(model::SystemTheme theme) noexcept {
@@ -446,8 +450,22 @@ void NotesWorkspaceView::LoadPageContent(const notes::NotePage& page, bool focus
     loadedPageId_ = page.meta.id;
     dirty_        = false;
 
+    const std::wstring primaryHeading = notes::NotesStore::ExtractPrimaryHeading(page.body);
+    const bool         isUntitled     = page.meta.title.empty() || page.meta.title == L"Untitled Page";
+    std::wstring       displayTitle;
+    if (isUntitled) {
+        hasExplicitTitle_ = false;
+        displayTitle      = primaryHeading; // Empty until user types a title or '# Primary Heading'
+    } else if (!primaryHeading.empty() && page.meta.title == primaryHeading) {
+        hasExplicitTitle_ = false;
+        displayTitle      = primaryHeading;
+    } else {
+        hasExplicitTitle_ = true;
+        displayTitle      = page.meta.title;
+    }
+
     if (titleEditHwnd_ != nullptr && IsWindow(titleEditHwnd_)) {
-        SetWindowTextW(titleEditHwnd_, page.meta.title.c_str());
+        SetWindowTextW(titleEditHwnd_, displayTitle.c_str());
     }
     editorCtrl_.SetText(page.body);
     RefreshLiveStats();
@@ -466,9 +484,10 @@ void NotesWorkspaceView::ClearEditorContent() {
     CancelAutoSaveTimer();
     ScopedSuppress guard(suppressTextEvents_);
 
-    loadedPageId_    = 0;
-    dirty_           = false;
-    viewModel_.stats = {};
+    loadedPageId_     = 0;
+    dirty_            = false;
+    hasExplicitTitle_ = false;
+    viewModel_.stats  = {};
     if (titleEditHwnd_ != nullptr && IsWindow(titleEditHwnd_)) {
         SetWindowTextW(titleEditHwnd_, L"");
     }
@@ -504,6 +523,7 @@ void NotesWorkspaceView::UpdateView(const NotesViewModel& viewModel,
     EnsureFonts(dpi);
 
     const NotesPalette pal = GetPaletteForTheme(viewModel_.systemTheme);
+    editorCtrl_.SetMarkdownEnabled(viewModel_.markdownEnabled);
     editorCtrl_.ApplyFont(viewModel_.fontSizePt, dpi, viewModel_.monospace);
     editorCtrl_.ApplyTheme(viewModel_.systemTheme, pal.inputBg, pal.textPrimary);
     editorCtrl_.SetWordWrap(viewModel_.wordWrap);
@@ -627,7 +647,11 @@ bool NotesWorkspaceView::FlushIfDirty() {
         return false;
     }
 
-    const std::wstring title = ReadTitleText();
+    if (!hasExplicitTitle_) {
+        SyncAutoTitleFromBody();
+    }
+
+    const std::wstring title = hasExplicitTitle_ ? ReadTitleText() : L"";
     const std::wstring body  = editorCtrl_.GetText();
     dirty_                   = false;
     viewModel_.dirty         = false;
@@ -644,6 +668,14 @@ bool NotesWorkspaceView::FlushIfDirty() {
 
 bool NotesWorkspaceView::IsDirty() const noexcept {
     return dirty_;
+}
+
+bool NotesWorkspaceView::HasExplicitTitle() const noexcept {
+    return hasExplicitTitle_;
+}
+
+std::wstring NotesWorkspaceView::CurrentTitleText() const {
+    return ReadTitleText();
 }
 
 uint64_t NotesWorkspaceView::LoadedPageId() const noexcept {
@@ -728,6 +760,17 @@ void NotesWorkspaceView::RefreshLiveStats() {
     viewModel_.stats = editorCtrl_.QueryTextStats();
 }
 
+void NotesWorkspaceView::SyncAutoTitleFromBody() {
+    if (hasExplicitTitle_ || titleEditHwnd_ == nullptr || !IsWindow(titleEditHwnd_)) {
+        return;
+    }
+    const std::wstring primaryHeading = notes::NotesStore::ExtractPrimaryHeading(editorCtrl_.GetText());
+    if (primaryHeading != ReadTitleText()) {
+        ScopedSuppress guard(suppressTextEvents_);
+        SetWindowTextW(titleEditHwnd_, primaryHeading.c_str());
+    }
+}
+
 void NotesWorkspaceView::OnShortcut(EditorShortcut shortcut) {
     switch (shortcut) {
         case EditorShortcut::Save:
@@ -788,12 +831,25 @@ bool NotesWorkspaceView::HandleCommand(WPARAM wParam, LPARAM /*lParam*/) {
     }
     if (ctrlId == kCtrlIdTitle && code == EN_CHANGE) {
         if (suppressTextEvents_ == 0) {
+            const std::wstring raw = ReadTitleText();
+            bool               anyNonSpace = false;
+            for (wchar_t ch : raw) {
+                if (ch != L' ' && ch != L'\t' && ch != L'\r' && ch != L'\n') {
+                    anyNonSpace = true;
+                    break;
+                }
+            }
+            hasExplicitTitle_ = anyNonSpace;
             MarkDirtyAndScheduleAutoSave();
         }
         return true;
     }
     if (ctrlId == kCtrlIdBody && code == EN_CHANGE) {
         if (suppressTextEvents_ == 0 && !editorCtrl_.IsSuppressingNotifications()) {
+            if (!hasExplicitTitle_) {
+                SyncAutoTitleFromBody();
+            }
+            editorCtrl_.RefreshMarkdownFormatting();
             MarkDirtyAndScheduleAutoSave();
         }
         return true;

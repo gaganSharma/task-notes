@@ -523,7 +523,7 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
         const int inR       = cardRight - cardPad;
         const int inW       = std::max(80, inR - inL);
 
-        const int totalH = 11 * cardH + 10 * cardGap;
+        const int totalH = 12 * cardH + 11 * cardGap;
         layout.settingsTotalHeight = totalH;
 
         const int viewH     = std::max<int>(1, layout.settingsViewport.bottom - layout.settingsViewport.top);
@@ -628,6 +628,14 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
         layout.btnNotesSize9  = {inL, by, inL + thirdW, by + btnH};
         layout.btnNotesSize10 = {inL + thirdW + btnGap, by, inL + 2 * thirdW + btnGap, by + btnH};
         layout.btnNotesSize12 = {inL + 2 * thirdW + 2 * btnGap, by, inR, by + btnH};
+        sty += cardH + cardGap;
+
+        // 12. Notepad Markdown Formatting (Formatted | Plain Text)
+        layout.cardNotesMarkdown   = {cardLeft, sty, cardRight, sty + cardH};
+        layout.lblNotesMarkdown    = {inL, sty + cardPad, inR, sty + cardPad + lblH};
+        by                         = layout.lblNotesMarkdown.bottom + btnGap;
+        layout.btnNotesMarkdownOn  = {inL, by, inL + halfW, by + btnH};
+        layout.btnNotesMarkdownOff = {inL + halfW + btnGap, by, inR, by + btnH};
     }
 
     return layout;
@@ -754,6 +762,8 @@ DashboardHitResult DashboardWindow::HitTest(int                                 
     if (PointInRect(x, y, layout.btnNotesSize9)) return {DashboardAction::NotesFontSize9, 0};
     if (PointInRect(x, y, layout.btnNotesSize10)) return {DashboardAction::NotesFontSize10, 0};
     if (PointInRect(x, y, layout.btnNotesSize12)) return {DashboardAction::NotesFontSize12, 0};
+    if (PointInRect(x, y, layout.btnNotesMarkdownOn)) return {DashboardAction::NotesMarkdownOn, 0};
+    if (PointInRect(x, y, layout.btnNotesMarkdownOff)) return {DashboardAction::NotesMarkdownOff, 0};
 
     return {};
 }
@@ -1288,6 +1298,10 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
         drawBtn(layout.btnNotesSize9, L"Small (9pt)", cfg.notesFontSizePt == 9, DashboardAction::NotesFontSize9);
         drawBtn(layout.btnNotesSize10, L"Medium (10pt)", cfg.notesFontSizePt == 10, DashboardAction::NotesFontSize10);
         drawBtn(layout.btnNotesSize12, L"Large (12pt)", cfg.notesFontSizePt == 12, DashboardAction::NotesFontSize12);
+
+        drawCardLabel(layout.cardNotesMarkdown, layout.lblNotesMarkdown, L"Notepad Markdown");
+        drawBtn(layout.btnNotesMarkdownOn, L"Formatted", cfg.notesMarkdown, DashboardAction::NotesMarkdownOn);
+        drawBtn(layout.btnNotesMarkdownOff, L"Plain Text", !cfg.notesMarkdown, DashboardAction::NotesMarkdownOff);
 
         RestoreDC(memDc, savedDc);
 

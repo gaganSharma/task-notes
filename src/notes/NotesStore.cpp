@@ -1,6 +1,7 @@
 #include "tasknotes/notes/NotesStore.h"
 
 #include "tasknotes/core/Platform.h"
+#include "tasknotes/notes/MarkdownParser.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -356,8 +357,12 @@ std::wstring NotesStore::NormalizeLineEndingsToCrLf(const std::wstring& text) {
     return out;
 }
 
+std::wstring NotesStore::ExtractPrimaryHeading(const std::wstring& body) {
+    return MarkdownParser::ExtractPrimaryHeading(NormalizeLineEndingsToLf(body));
+}
+
 std::wstring NotesStore::NormalizeTitle(const std::wstring& rawTitle, const std::wstring& body) {
-    // Strip control newlines/tabs from single-line title
+    // 1. Explicit non-empty title always takes precedence
     std::wstring single;
     single.reserve(rawTitle.size());
     for (wchar_t ch : rawTitle) {
@@ -375,18 +380,26 @@ std::wstring NotesStore::NormalizeTitle(const std::wstring& rawTitle, const std:
         return trimmed;
     }
 
-    // Derive fallback title from the first non-empty line of the body
-    const std::wstring lf = NormalizeLineEndingsToLf(body);
-    size_t             pos = 0;
+    // 2. Scrape Primary Heading (H1: '# Heading' or Setext '===') by default if present
+    const std::wstring lf             = NormalizeLineEndingsToLf(body);
+    const std::wstring primaryHeading = MarkdownParser::ExtractPrimaryHeading(lf);
+    if (!primaryHeading.empty()) {
+        return primaryHeading;
+    }
+
+    // 3. Derive fallback title from the first non-empty body line (stripped of Markdown syntax)
+    size_t pos = 0;
     while (pos < lf.size()) {
-        const size_t nl   = lf.find(L'\n', pos);
-        const size_t end  = (nl == std::wstring::npos) ? lf.size() : nl;
-        std::wstring line = TrimWhitespace(lf.substr(pos, end - pos));
-        if (!line.empty()) {
-            if (line.size() > 60) {
-                line.resize(60);
+        const size_t nl      = lf.find(L'\n', pos);
+        const size_t end     = (nl == std::wstring::npos) ? lf.size() : nl;
+        std::wstring rawLine = TrimWhitespace(lf.substr(pos, end - pos));
+        if (!rawLine.empty()) {
+            std::wstring cleaned = MarkdownParser::StripMarkdownSyntax(rawLine);
+            std::wstring chosen  = cleaned.empty() ? rawLine : cleaned;
+            if (chosen.size() > 60) {
+                chosen.resize(60);
             }
-            return line;
+            return chosen;
         }
         if (nl == std::wstring::npos) {
             break;
@@ -397,14 +410,29 @@ std::wstring NotesStore::NormalizeTitle(const std::wstring& rawTitle, const std:
     return L"Untitled Page";
 }
 
-std::wstring NotesStore::BuildPreview(const std::wstring& body, size_t maxChars) {
+std::wstring NotesStore::BuildPreview(const std::wstring& body,
+                                      size_t              maxChars,
+                                      const std::wstring& excludeTitle) {
     if (maxChars == 0) {
         return {};
     }
+
+    std::wstring cleaned = MarkdownParser::StripMarkdownSyntax(NormalizeLineEndingsToLf(body));
+
+    // Avoid repeating the Primary Heading / title as the first line of the sidebar preview
+    if (!excludeTitle.empty() && !cleaned.empty()) {
+        const size_t nl        = cleaned.find(L'\n');
+        const std::wstring firstLine =
+            TrimWhitespace((nl == std::wstring::npos) ? cleaned : cleaned.substr(0, nl));
+        if (firstLine == excludeTitle) {
+            cleaned = (nl == std::wstring::npos) ? L"" : cleaned.substr(nl + 1);
+        }
+    }
+
     std::wstring out;
-    out.reserve(std::min(body.size(), maxChars));
+    out.reserve(std::min(cleaned.size(), maxChars));
     bool prevSpace = true;
-    for (wchar_t ch : body) {
+    for (wchar_t ch : cleaned) {
         const bool ws = IsSpace(ch);
         if (ws) {
             if (!prevSpace) {
@@ -649,7 +677,7 @@ bool NotesStore::ReconcileOrphanFiles() {
         NotePageMeta meta{};
         meta.id         = id;
         meta.title      = NormalizeTitle(L"", body);
-        meta.preview    = BuildPreview(body);
+        meta.preview    = BuildPreview(body, 120, meta.title);
         meta.createdUtc = FileTimeToUtcSeconds(fd.ftCreationTime);
         meta.updatedUtc = FileTimeToUtcSeconds(fd.ftLastWriteTime);
         if (meta.updatedUtc <= 0) {
@@ -712,7 +740,7 @@ NotePageMeta NotesStore::CreatePage(const std::wstring& rawTitle,
     NotePageMeta meta{};
     meta.id         = nextId_++;
     meta.title      = NormalizeTitle(rawTitle, normalizedBody);
-    meta.preview    = BuildPreview(normalizedBody);
+    meta.preview    = BuildPreview(normalizedBody, 120, meta.title);
     meta.createdUtc = now;
     meta.updatedUtc = now;
     meta.pinned     = false;
@@ -756,7 +784,7 @@ bool NotesStore::SavePage(uint64_t id, const std::wstring& rawTitle, const std::
     }
 
     it->title      = NormalizeTitle(rawTitle, normalizedBody);
-    it->preview    = BuildPreview(normalizedBody);
+    it->preview    = BuildPreview(normalizedBody, 120, it->title);
     it->charCount  = static_cast<uint32_t>(normalizedBody.size());
     it->updatedUtc = CurrentUtcSeconds();
 

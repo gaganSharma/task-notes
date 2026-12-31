@@ -5,6 +5,7 @@ int RunConfigTests();
 int RunDesktopNotesTests();
 int RunDashboardTests();
 int RunAppTests();
+int RunMarkdownTests();
 int RunNotesStoreTests();
 int RunNotesViewTests();
 int RunScratchpadViewTests();
@@ -17,6 +18,7 @@ int main() {
     failures += RunDesktopNotesTests();
     failures += RunDashboardTests();
     failures += RunAppTests();
+    failures += RunMarkdownTests();
     failures += RunNotesStoreTests();
     failures += RunNotesViewTests();
     failures += RunScratchpadViewTests();

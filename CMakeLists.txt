@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(TaskNotes
-    VERSION 1.3.0
+    VERSION 1.5.0
     DESCRIPTION "Native Windows 11 Desktop Tasks & Notes Widget"
     LANGUAGES CXX
 )
@@ -14,6 +14,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(tasknotes_core STATIC
     src/app/AppController.cpp
     src/config/ConfigManager.cpp
+    src/notes/MarkdownParser.cpp
     src/notes/NotesStore.cpp
     src/todo/TodoStore.cpp
     src/ui/DesktopNotesWidget.cpp
@@ -82,6 +83,7 @@ if(BUILD_TESTING)
     add_executable(tasknotes_tests
         tests/test_main.cpp
         tests/test_todo.cpp
+        tests/test_markdown.cpp
         tests/test_notes_store.cpp
         tests/test_notes_view.cpp
         tests/test_scratchpad_view.cpp

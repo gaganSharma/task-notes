@@ -87,7 +87,8 @@ bool ConfigManager::Equals(const model::UserConfiguration& a,
            a.activeNotePageId == b.activeNotePageId && a.notesWordWrap == b.notesWordWrap &&
            a.notesAutoSave == b.notesAutoSave && a.notesMonospace == b.notesMonospace &&
            a.notesFontSizePt == b.notesFontSizePt &&
-           a.notesSidebarCollapsed == b.notesSidebarCollapsed;
+           a.notesSidebarCollapsed == b.notesSidebarCollapsed &&
+           a.notesMarkdown == b.notesMarkdown;
 }
 
 model::UserConfiguration ConfigManager::Load() const {
@@ -163,6 +164,9 @@ model::UserConfiguration ConfigManager::Load() const {
     if (ReadDwordValue(guard.key, constants::kRegValNotesSidebarCollapsed, val)) {
         config.notesSidebarCollapsed = (val != 0);
     }
+    if (ReadDwordValue(guard.key, constants::kRegValNotesMarkdown, val)) {
+        config.notesMarkdown = (val != 0);
+    }
 
     return Sanitize(config);
 }
@@ -231,6 +235,8 @@ bool ConfigManager::Save(const model::UserConfiguration& config) const {
     ok &= WriteDwordValue(guard.key,
                           constants::kRegValNotesSidebarCollapsed,
                           clean.notesSidebarCollapsed ? 1U : 0U);
+    ok &= WriteDwordValue(
+        guard.key, constants::kRegValNotesMarkdown, clean.notesMarkdown ? 1U : 0U);
 
     return ok;
 }

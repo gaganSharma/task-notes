@@ -83,6 +83,9 @@ int RunConfigTests() {
     b = a;
     b.widgetOpacityPct = 85;
     ExpectTrue(!ConfigManager::Equals(a, b), "Config_EqualsDetectsOpacityDiff");
+    b = a;
+    b.notesMarkdown = false;
+    ExpectTrue(!ConfigManager::Equals(a, b), "Config_EqualsDetectsMarkdownDiff");
 
     // Isolated HKCU Registry round-trip
     const std::wstring testKey =
@@ -115,6 +118,7 @@ int RunConfigTests() {
     custom.notesMonospace        = true;
     custom.notesFontSizePt       = 12;
     custom.notesSidebarCollapsed = true;
+    custom.notesMarkdown         = false;
 
     ExpectTrue(mgr.Save(custom), "Config_SaveSucceeds");
     const UserConfiguration loaded = mgr.Load();

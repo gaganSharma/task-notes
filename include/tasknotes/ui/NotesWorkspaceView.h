@@ -87,6 +87,7 @@ struct NotesViewModel {
     bool                                    wordWrap               = true;
     bool                                    autoSave               = true;
     bool                                    monospace              = false;
+    bool                                    markdownEnabled        = true;
     uint8_t                                 fontSizePt             = constants::kDefaultNotesFontPt;
     model::SystemTheme                      systemTheme            = model::SystemTheme::Dark;
     int                                     dpiScale               = constants::kBaseDpi;
@@ -143,6 +144,8 @@ public:
     bool FlushIfDirty();
 
     bool                        IsDirty() const noexcept;
+    bool                        HasExplicitTitle() const noexcept;
+    std::wstring                CurrentTitleText() const;
     uint64_t                    LoadedPageId() const noexcept;
     int                         PagesScroll() const noexcept;
     bool                        PagesScrollbarHovered() const noexcept;
@@ -210,6 +213,7 @@ private:
     void EndPagesScrollbarDrag() noexcept;
     int  ComputePagesTotalHeight(int dpi) const noexcept;
     void RefreshLiveStats();
+    void SyncAutoTitleFromBody();
     void OnShortcut(EditorShortcut shortcut);
 
     std::wstring ReadTitleText() const;
@@ -242,6 +246,7 @@ private:
     bool                           showEditor_             = false;
     uint64_t                       loadedPageId_           = 0;
     bool                           dirty_                  = false;
+    bool                           hasExplicitTitle_       = false;
     bool                           autoSaveTimerActive_    = false;
     int                            suppressTextEvents_     = 0;
 

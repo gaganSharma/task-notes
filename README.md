@@ -1,6 +1,6 @@
 # TaskNotes
 
-![Version](https://img.shields.io/badge/Version-v1.3.0-purple)
+![Version](https://img.shields.io/badge/Version-v1.5.0-purple)
 ![Language](https://img.shields.io/badge/C%2B%2B-17-blue?logo=cplusplus)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?logo=windows)
 ![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-Zero-brightgreen)
@@ -20,8 +20,8 @@ A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanen
 - **Standalone Sidebar Dashboard (`Tasks` + `Scratchpad` + `Notes` Notepad + Scrollable `Settings`)** — Click **`↗`** on the homescreen widget or use the System Tray icon to open the resizable Windows 11 Dashboard:
   - **Tasks Tab**: Always-visible top direct input box (`Enter` or `✔` inserts at top), interactive checklist with strikethrough completion, hover delete (`×`), and **Clear Done**.
   - **Scratchpad Tab (Temporary Pageless Writing)**: Dedicated distraction-free plain-text canvas with a one-click **Clear** button and live `Ln / Col / words / chars` status bar. Keeps drafts strictly in RAM for the current session (surviving tab switches and hiding to tray) and discards them on exit without ever writing to disk.
-  - **Notes Tab (Minimalist Multi-Page Notepad)**: Unified Application Sidebar houses **`Notes (M)` + inline `+`**, live **`Search pages...`**, and the scrollable Pages list (with pin `★`, hover delete `×`, and soft-trash **Undo Delete**) — click any page from any tab to jump directly into a distraction-free plain-text editor (`msftedit.dll` with `EDIT` fallback) featuring only the **Title input** and **Star (`★`)** button above the canvas, multi-level Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), hybrid 1.5 s auto-save + `Ctrl+S`, and atomic UTF-8 file-per-page persistence under `%LOCALAPPDATA%\TaskNotes\notes\`.
-  - **Settings Tab *(Scrollable)***: Houses every Desktop Tasks Widget & Notepad preference — **On/Off**, **Windows 11 Theme (`Auto` / `Dark` / `Light`)**, **Position (`Locked` / `Unlocked` / `Reset Pos`)**, **Window Layer (`Desktop Homescreen` / `Always on Top`)**, **Opacity (`75%` / `85%` / `95%` / `100%`)**, **Size (`Compact` / `Medium` / `Large`)**, **Displayed Tasks (`Pending Only` / `Show Completed`)**, **Notepad Auto-Save**, **Word Wrap**, **Font Family (`Segoe UI` / `Monospace`)**, and **Font Size (`9pt` / `10pt` / `12pt`)**.
+  - **Notes Tab (Minimalist Multi-Page Markdown Notepad)**: Unified Application Sidebar houses **`Notes (M)` + inline `+`**, live **`Search pages...`**, and the scrollable Pages list (with pin `★`, hover delete `×`, and soft-trash **Undo Delete**) — click any page from any tab to jump directly into a distraction-free live Markdown editor (`msftedit.dll` with `EDIT` fallback) featuring only the **Title input** (auto-scraped from the `# Primary Heading` when no explicit title is set) and **Star (`★`)** button above the canvas, real-time formatting (`#`–`###`, `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, fenced blocks, `> quotes`, `[links](url)`, `- [x]` tasks) with shortcuts (`Ctrl+B`/`I`/`E`/`Shift+X`/`1–3`), multi-level Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), hybrid 1.5 s auto-save + `Ctrl+S`, and atomic UTF-8 file-per-page persistence under `%LOCALAPPDATA%\TaskNotes\notes\`.
+  - **Settings Tab *(Scrollable)***: Houses every Desktop Tasks Widget & Notepad preference — **On/Off**, **Windows 11 Theme (`Auto` / `Dark` / `Light`)**, **Position (`Locked` / `Unlocked` / `Reset Pos`)**, **Window Layer (`Desktop Homescreen` / `Always on Top`)**, **Opacity (`75%` / `85%` / `95%` / `100%`)**, **Size (`Compact` / `Medium` / `Large`)**, **Displayed Tasks (`Pending Only` / `Show Completed`)**, **Notepad Auto-Save**, **Word Wrap**, **Font Family (`Segoe UI` / `Monospace`)**, **Font Size (`9pt` / `10pt` / `12pt`)**, and **Notepad Markdown (`Formatted` / `Plain Text`)**.
 - **Portable & Non-Invasive** — Zero external runtime dependencies (links strictly against `dwmapi`, `user32`, `gdi32`, `advapi32`, `shell32`), `asInvoker` UAC, `PerMonitorV2` DPI, single-instance mutex (`Local\TaskNotes_SingleInstance`), and zero startup Registry hooks.
 
 ---
@@ -29,7 +29,7 @@ A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanen
 ## Quick Start
 
 ```powershell
-# Versioned SemVer auto-build into build/v1.3.0/ + run unit tests
+# Versioned SemVer auto-build into build/v1.5.0/ + run unit tests
 powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -RunTests
 
 # Launch the latest built version listed in package.json

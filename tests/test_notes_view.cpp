@@ -213,6 +213,76 @@ int RunNotesViewTests() {
         ExpectTrue(statsLine2.line == 2 && statsLine2.column >= 3,
                    "NotesEditor_QueryTextStatsLine2Caret");
         editor.Shutdown();
+
+        // 6. Live NotesWorkspaceView Primary Heading (H1) auto-title scraping test
+        NotesWorkspaceView liveView;
+        std::wstring       savedTitleArg;
+        std::wstring       savedBodyArg;
+        ExpectTrue(liveView.Initialize(
+                       hiddenHost,
+                       GetModuleHandleW(nullptr),
+                       {},
+                       [&](uint64_t, const std::wstring& title, const std::wstring& body) {
+                           savedTitleArg = title;
+                           savedBodyArg  = body;
+                       },
+                       {}),
+                   "NotesView_LiveInitializeSucceeds");
+
+        NotePage blankPage{};
+        blankPage.meta.id    = 501;
+        blankPage.meta.title = L"Untitled Page";
+        blankPage.body       = L"";
+        liveView.LoadPageContent(blankPage, false);
+        ExpectTrue(!liveView.HasExplicitTitle() && liveView.CurrentTitleText().empty(),
+                   "NotesView_BlankPageLeavesTitleEmptyForPlaceholder");
+
+        // Typing a Primary Heading in body auto-scrapes title live while keeping hasExplicitTitle = false
+        HWND bodyHwnd  = GetDlgItem(hiddenHost, NotesWorkspaceView::kCtrlIdBody);
+        HWND titleHwnd = GetDlgItem(hiddenHost, NotesWorkspaceView::kCtrlIdTitle);
+        ExpectTrue(bodyHwnd != nullptr && titleHwnd != nullptr,
+                   "NotesView_LiveChildControlsAccessible");
+        if (bodyHwnd != nullptr && titleHwnd != nullptr) {
+            SetWindowTextW(bodyHwnd, L"# First Heading\r\nDetails");
+            liveView.HandleCommand(MAKEWPARAM(NotesWorkspaceView::kCtrlIdBody, EN_CHANGE),
+                                   reinterpret_cast<LPARAM>(bodyHwnd));
+            ExpectTrue(!liveView.HasExplicitTitle() &&
+                           liveView.CurrentTitleText() == L"First Heading",
+                       "NotesView_AutoScrapesPrimaryHeadingLive");
+
+            // Editing the H1 keeps syncing live until user sets an explicit title
+            SetWindowTextW(bodyHwnd, L"# Updated **Heading**\r\nDetails");
+            liveView.HandleCommand(MAKEWPARAM(NotesWorkspaceView::kCtrlIdBody, EN_CHANGE),
+                                   reinterpret_cast<LPARAM>(bodyHwnd));
+            ExpectTrue(liveView.CurrentTitleText() == L"Updated Heading",
+                       "NotesView_UpdatesScrapedTitleWhenH1Edited");
+
+            // Flushing auto-titled page passes empty explicit title so NotesStore scrapes H1
+            ExpectTrue(liveView.FlushIfDirty() && savedTitleArg.empty() &&
+                           savedBodyArg == L"# Updated **Heading**\nDetails",
+                       "NotesView_FlushAutoTitledPageDelegatesToH1");
+
+            // Manually editing the Title locks in an explicit title
+            SetWindowTextW(titleHwnd, L"My Custom Title");
+            liveView.HandleCommand(MAKEWPARAM(NotesWorkspaceView::kCtrlIdTitle, EN_CHANGE),
+                                   reinterpret_cast<LPARAM>(titleHwnd));
+            SetWindowTextW(bodyHwnd, L"# Different H1\r\nDetails");
+            liveView.HandleCommand(MAKEWPARAM(NotesWorkspaceView::kCtrlIdBody, EN_CHANGE),
+                                   reinterpret_cast<LPARAM>(bodyHwnd));
+            ExpectTrue(liveView.HasExplicitTitle() &&
+                           liveView.CurrentTitleText() == L"My Custom Title",
+                       "NotesView_ExplicitTitleNotOverwrittenByH1");
+
+            // Clearing the Title box re-enables H1 auto-scraping
+            SetWindowTextW(titleHwnd, L"");
+            liveView.HandleCommand(MAKEWPARAM(NotesWorkspaceView::kCtrlIdTitle, EN_CHANGE),
+                                   reinterpret_cast<LPARAM>(titleHwnd));
+            ExpectTrue(!liveView.HasExplicitTitle(), "NotesView_ClearingTitleReenablesAutoScrape");
+            ExpectTrue(liveView.FlushIfDirty() && liveView.CurrentTitleText() == L"Different H1",
+                       "NotesView_FlushReScrapesH1AfterTitleCleared");
+        }
+
+        liveView.Shutdown();
         DestroyWindow(hiddenHost);
     }
 

@@ -56,10 +56,12 @@ public:
     static std::wstring              ResolveDefaultStorageDir();
     static std::wstring              FormatPageFilename(uint64_t id);
     static uint64_t                  ParsePageIdFromFilename(const std::wstring& filename) noexcept;
+    static std::wstring              ExtractPrimaryHeading(const std::wstring& body);
     static std::wstring              NormalizeTitle(const std::wstring& rawTitle,
                                                     const std::wstring& body);
     static std::wstring              BuildPreview(const std::wstring& body,
-                                                  size_t              maxChars = 120);
+                                                  size_t              maxChars     = 120,
+                                                  const std::wstring& excludeTitle = {});
     static std::wstring              NormalizeLineEndingsToLf(const std::wstring& text);
     static std::wstring              NormalizeLineEndingsToCrLf(const std::wstring& text);
     static NoteTextStats             ComputeTextStats(const std::wstring& text,
