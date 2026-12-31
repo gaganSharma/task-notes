@@ -41,6 +41,9 @@ int RunTodoTests() {
 
     ExpectTrue(TodoStore::TrimWhitespace(L"  hello world \t\r\n ") == L"hello world",
                "Todo_TrimWhitespace");
+    ExpectTrue(TodoStore::NormalizeLineEndings(L"Line 1\r\nLine 2\rLine 3\nLine 4") ==
+                   L"Line 1\nLine 2\nLine 3\nLine 4",
+               "Todo_NormalizeLineEndingsToLf");
 
     TempFileGuard storeFile{MakeTempPath(L"main")};
     TodoStore     store(storeFile.path, L"");
@@ -61,15 +64,22 @@ int RunTodoTests() {
     const uint64_t     id3 = store.AddTask(longText + L"\twith\\escapes\nline");
     ExpectTrue(id3 != 0, "Todo_LongEscapedTextAdded");
 
+    const uint64_t idMulti = store.AddTask(L"  Buy milk\r\nCheck expiry\r\nReturn bottles  ");
+    ExpectTrue(idMulti != 0 && store.Items()[0].text == L"Buy milk\nCheck expiry\nReturn bottles",
+               "Todo_MultiLineTaskPreservesInternalNewlines");
+
     // Disk round-trip
     TodoStore reloaded(storeFile.path, L"");
     ExpectTrue(reloaded.Load(), "Todo_ReloadFromDisk");
-    ExpectTrue(reloaded.Items().size() == 3, "Todo_ReloadPreservesCount");
-    ExpectTrue(reloaded.Items()[0].text == longText + L"\twith\\escapes\nline",
+    ExpectTrue(reloaded.Items().size() == 4, "Todo_ReloadPreservesCount");
+    ExpectTrue(reloaded.Items()[0].text == L"Buy milk\nCheck expiry\nReturn bottles",
+               "Todo_ReloadPreservesMultiLineTask");
+    ExpectTrue(reloaded.Items()[1].text == longText + L"\twith\\escapes\nline",
                "Todo_ReloadPreservesEscapesAndLength");
-    ExpectTrue(reloaded.Items()[1].completed, "Todo_ReloadPreservesCompleted");
+    ExpectTrue(reloaded.Items()[2].completed, "Todo_ReloadPreservesCompleted");
 
     ExpectTrue(reloaded.ClearCompleted() == 1, "Todo_ClearCompletedRemovesOne");
+    ExpectTrue(reloaded.DeleteTask(idMulti), "Todo_DeleteMultiLineTaskRemovesItem");
     ExpectTrue(reloaded.DeleteTask(id1), "Todo_DeleteTaskRemovesItem");
     ExpectTrue(reloaded.Items().size() == 1, "Todo_RemainingCountIsOne");
 
