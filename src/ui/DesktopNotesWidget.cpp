@@ -11,13 +11,21 @@ namespace tasknotes::ui {
 
 namespace {
 
-constexpr DWORD kDwmwaUseImmersiveDarkMode   = 20;
-constexpr DWORD kDwmwaWindowCornerPreference = 33;
-constexpr DWORD kDwmwaBorderColor            = 34;
-constexpr DWORD kDwmwcpRound                 = 2;
-constexpr UINT_PTR kTimerSmoothScroll        = 201;
-constexpr UINT_PTR kTimerTooltipDelay        = 202;
-constexpr UINT     kTooltipDelayMs           = 250;
+constexpr DWORD    kDwmwaUseImmersiveDarkMode   = 20;
+constexpr DWORD    kDwmwaWindowCornerPreference = 33;
+constexpr DWORD    kDwmwaBorderColor            = 34;
+constexpr DWORD    kDwmwcpRound                 = 2;
+constexpr UINT_PTR kTimerSmoothScroll           = 201;
+constexpr UINT_PTR kTimerTooltipDelay           = 202;
+constexpr UINT     kTooltipDelayMs              = 250;
+constexpr UINT     kMsgCommitWidgetTodo         = WM_APP + 21;
+constexpr UINT     kMsgCancelWidgetTodo         = WM_APP + 22;
+constexpr int      kMaxWidgetTodoChars          = 4096;
+constexpr int      kMaxWidgetInputLines         = 3;
+
+bool RectsEqual(const RECT& a, const RECT& b) noexcept {
+    return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+}
 
 using GetGestureInfoFn        = BOOL(WINAPI*)(HGESTUREINFO, PGESTUREINFO);
 using CloseGestureInfoHandleFn = BOOL(WINAPI*)(HGESTUREINFO);
@@ -222,12 +230,29 @@ int EstimateNoteRowHeight(const std::wstring& text, int textWidthPx, int dpi) no
     const int minRowH   = ScaleByDpi(38, dpi);
     const int charW     = std::max(5, ScaleByDpi(7, dpi));
     const int charsLine = std::max(10, textWidthPx / charW);
-    const int lines     = std::clamp(
-        static_cast<int>((text.size() + static_cast<size_t>(charsLine) - 1) /
-                         static_cast<size_t>(charsLine)),
-        1,
-        3);
-    return std::max(minRowH, padY * 2 + lines * lineH);
+
+    int    totalLines = 0;
+    size_t pos        = 0;
+    while (pos <= text.size()) {
+        const size_t nl      = text.find(L'\n', pos);
+        const size_t end     = (nl == std::wstring::npos) ? text.size() : nl;
+        const size_t len     = end - pos;
+        const int    wrapped = (len == 0)
+                                   ? 1
+                                   : static_cast<int>((len + static_cast<size_t>(charsLine) - 1) /
+                                                      static_cast<size_t>(charsLine));
+        totalLines += wrapped;
+        if (totalLines >= 5) {
+            totalLines = 5;
+            break;
+        }
+        if (nl == std::wstring::npos) {
+            break;
+        }
+        pos = nl + 1;
+    }
+    totalLines = std::clamp(totalLines, 1, 5);
+    return std::max(minRowH, padY * 2 + totalLines * lineH);
 }
 
 } // namespace
@@ -239,11 +264,13 @@ DesktopNotesWidget::~DesktopNotesWidget() {
 bool DesktopNotesWidget::Initialize(HINSTANCE                 instance,
                                     ActionCallback            onAction,
                                     PositionCallback          onPositionChanged,
-                                    ScratchpadChangedCallback onScratchpadChanged) {
+                                    ScratchpadChangedCallback onScratchpadChanged,
+                                    TodoAddCallback           onTodoAdd) {
     instance_            = instance;
     onAction_            = std::move(onAction);
     onPositionChanged_   = std::move(onPositionChanged);
     onScratchpadChanged_ = std::move(onScratchpadChanged);
+    onTodoAdd_           = std::move(onTodoAdd);
 
     WNDCLASSEXW wc{};
     wc.cbSize        = sizeof(WNDCLASSEXW);
@@ -276,6 +303,29 @@ bool DesktopNotesWidget::Initialize(HINSTANCE                 instance,
         return false;
     }
 
+    // Collapsible multiline inline New Task input (hidden by default; appears on demand)
+    taskEditHwnd_ = CreateWindowExW(
+        0,
+        L"EDIT",
+        L"",
+        WS_CHILD | ES_LEFT | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL,
+        0,
+        0,
+        100,
+        22,
+        hwnd_,
+        reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kCtrlIdTaskInput)),
+        instance_,
+        nullptr);
+    if (taskEditHwnd_ != nullptr) {
+        SendMessageW(taskEditHwnd_, EM_SETLIMITTEXT, static_cast<WPARAM>(kMaxWidgetTodoChars), 0);
+        SetWindowLongPtrW(taskEditHwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        origTaskEditProc_ = reinterpret_cast<WNDPROC>(
+            SetWindowLongPtrW(taskEditHwnd_,
+                              GWLP_WNDPROC,
+                              reinterpret_cast<LONG_PTR>(&DesktopNotesWidget::TaskEditSubclassProc)));
+    }
+
     // Embedded in-memory Scratchpad editor (Ctrl+S intentionally ignored: never saved to disk)
     scratchpadEditor_.Initialize(hwnd_, instance_, kCtrlIdScratchpad);
     return true;
@@ -286,6 +336,20 @@ void DesktopNotesWidget::Shutdown() noexcept {
     EndScrollbarDrag();
     DestroyTooltipWindow();
     scratchpadEditor_.Shutdown();
+    if (taskEditHwnd_ != nullptr && IsWindow(taskEditHwnd_)) {
+        if (origTaskEditProc_ != nullptr) {
+            SetWindowLongPtrW(
+                taskEditHwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origTaskEditProc_));
+            origTaskEditProc_ = nullptr;
+        }
+        DestroyWindow(taskEditHwnd_);
+    }
+    taskEditHwnd_       = nullptr;
+    taskInputVisible_   = false;
+    taskInputLines_     = 1;
+    taskEditShown_      = false;
+    lastTaskEditRect_   = {0, 0, 0, 0};
+    lastTaskEditFont_   = nullptr;
     pressedHit_         = {};
     visible_            = false;
     trackingMouse_      = false;
@@ -294,7 +358,145 @@ void DesktopNotesWidget::Shutdown() noexcept {
         DestroyWindow(hwnd_);
     }
     hwnd_ = nullptr;
+    DestroyTaskInputBrush();
     DestroyFonts();
+}
+
+void DesktopNotesWidget::EnsureTaskInputBrush(COLORREF bgColor) {
+    if (taskInputBrush_ != nullptr && taskInputBrushClr_ == bgColor) {
+        return;
+    }
+    DestroyTaskInputBrush();
+    taskInputBrush_    = CreateSolidBrush(bgColor);
+    taskInputBrushClr_ = bgColor;
+}
+
+void DesktopNotesWidget::DestroyTaskInputBrush() noexcept {
+    if (taskInputBrush_ != nullptr) {
+        DeleteObject(taskInputBrush_);
+        taskInputBrush_    = nullptr;
+        taskInputBrushClr_ = CLR_INVALID;
+    }
+}
+
+void DesktopNotesWidget::SyncTaskInputControl() {
+    if (taskEditHwnd_ == nullptr || !IsWindow(taskEditHwnd_)) {
+        return;
+    }
+    const bool shouldShow =
+        (visible_ && viewModel_.viewMode == WidgetViewMode::Tasks && taskInputVisible_);
+    if (!shouldShow) {
+        if (taskEditShown_) {
+            ShowWindow(taskEditHwnd_, SW_HIDE);
+            taskEditShown_ = false;
+        }
+        return;
+    }
+
+    if (itemFont_ != nullptr && lastTaskEditFont_ != itemFont_) {
+        SendMessageW(taskEditHwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(itemFont_), TRUE);
+        lastTaskEditFont_ = itemFont_;
+    }
+    if (!RectsEqual(lastTaskEditRect_, layout_.taskEditRect)) {
+        SetWindowPos(taskEditHwnd_,
+                     nullptr,
+                     layout_.taskEditRect.left,
+                     layout_.taskEditRect.top,
+                     std::max<int>(20, layout_.taskEditRect.right - layout_.taskEditRect.left),
+                     std::max<int>(16, layout_.taskEditRect.bottom - layout_.taskEditRect.top),
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        lastTaskEditRect_ = layout_.taskEditRect;
+    }
+    if (!taskEditShown_) {
+        ShowWindow(taskEditHwnd_, SW_SHOW);
+        taskEditShown_ = true;
+    }
+}
+
+void DesktopNotesWidget::SyncTaskInputLines() {
+    if (taskEditHwnd_ == nullptr || !IsWindow(taskEditHwnd_)) {
+        return;
+    }
+    const int lines =
+        std::clamp<int>(static_cast<int>(SendMessageW(taskEditHwnd_, EM_GETLINECOUNT, 0, 0)),
+                        1,
+                        kMaxWidgetInputLines);
+    if (lines != taskInputLines_) {
+        taskInputLines_           = lines;
+        viewModel_.taskInputLines = taskInputLines_;
+        if (visible_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+            RecalculateLayout();
+            SyncTaskInputControl();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+    }
+}
+
+void DesktopNotesWidget::ShowTaskInput() {
+    if (viewModel_.viewMode != WidgetViewMode::Tasks) {
+        viewModel_.viewMode = WidgetViewMode::Tasks;
+    }
+    taskInputVisible_           = true;
+    viewModel_.taskInputVisible = true;
+    viewModel_.taskInputLines   = taskInputLines_;
+    HideTooltip();
+    ApplyActivationStyle(true);
+    RecalculateLayout();
+    SyncScratchpadEditor();
+    SyncTaskInputControl();
+    if (visible_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+        SetForegroundWindow(hwnd_);
+        if (taskEditHwnd_ != nullptr && IsWindow(taskEditHwnd_)) {
+            SetFocus(taskEditHwnd_);
+        }
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void DesktopNotesWidget::HideTaskInput(bool clearText) {
+    if (clearText && taskEditHwnd_ != nullptr && IsWindow(taskEditHwnd_)) {
+        SetWindowTextW(taskEditHwnd_, L"");
+        taskInputLines_ = 1;
+    }
+    const bool wasVisible       = taskInputVisible_;
+    taskInputVisible_           = false;
+    viewModel_.taskInputVisible = false;
+    viewModel_.taskInputLines   = taskInputLines_;
+    HideTooltip();
+    ApplyActivationStyle(viewModel_.viewMode == WidgetViewMode::Scratchpad);
+    SyncTaskInputControl();
+    if (wasVisible && hwnd_ != nullptr && IsWindow(hwnd_)) {
+        RecalculateLayout();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void DesktopNotesWidget::ToggleTaskInput() {
+    if (taskInputVisible_) {
+        HideTaskInput(true);
+    } else {
+        ShowTaskInput();
+    }
+}
+
+bool DesktopNotesWidget::IsTaskInputVisible() const noexcept {
+    return taskInputVisible_;
+}
+
+void DesktopNotesWidget::CommitTaskInput() {
+    std::wstring buf;
+    if (taskEditHwnd_ != nullptr && IsWindow(taskEditHwnd_)) {
+        const int len = GetWindowTextLengthW(taskEditHwnd_);
+        if (len > 0) {
+            buf.resize(static_cast<size_t>(len + 1), L'\0');
+            GetWindowTextW(taskEditHwnd_, buf.data(), len + 1);
+            buf.resize(static_cast<size_t>(len));
+        }
+    }
+    HideTaskInput(true);
+    if (!buf.empty() && onTodoAdd_) {
+        onTodoAdd_(buf);
+    }
 }
 
 void DesktopNotesWidget::ApplyActivationStyle(bool allowActivate) {
@@ -417,6 +619,11 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
     viewModel_.scrollbarHovered     = scroll_.hovered;
     viewModel_.scrollbarDragging    = scroll_.dragging;
     viewModel_.hovered              = prevHover;
+    if (viewModel_.viewMode != WidgetViewMode::Tasks && taskInputVisible_) {
+        taskInputVisible_ = false;
+    }
+    viewModel_.taskInputVisible = taskInputVisible_;
+    viewModel_.taskInputLines   = taskInputLines_;
     if (scratchpadEditor_.IsCreated()) {
         viewModel_.scratchpadHasContent = !scratchpadEditor_.GetText().empty();
     }
@@ -425,8 +632,11 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
         StopSmoothScrollTimer();
         EndScrollbarDrag();
         HideTooltip();
-        pressedHit_ = {};
-        visible_    = false;
+        taskInputVisible_           = false;
+        viewModel_.taskInputVisible = false;
+        pressedHit_                 = {};
+        visible_                    = false;
+        SyncTaskInputControl();
         scratchpadEditor_.SetVisible(false);
         ApplyActivationStyle(false);
         ShowWindow(hwnd_, SW_HIDE);
@@ -456,7 +666,7 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
         ResolveEffectiveTheme(viewModel_.themeMode, viewModel_.systemTheme);
 
     ApplyWindowLayerOwner(viewModel_.topmost);
-    ApplyActivationStyle(viewModel_.viewMode == WidgetViewMode::Scratchpad);
+    ApplyActivationStyle(viewModel_.viewMode == WidgetViewMode::Scratchpad || taskInputVisible_);
     ApplyDwmAndLayerStyle(effectiveTheme, viewModel_.opacityPct);
 
     SetWindowPos(hwnd_,
@@ -470,6 +680,7 @@ void DesktopNotesWidget::ApplyState(bool                         visible,
     visible_ = true;
     RecalculateLayout();
     SyncScratchpadEditor();
+    SyncTaskInputControl();
     if (wasVisible && prevMode != viewModel_.viewMode &&
         viewModel_.viewMode == WidgetViewMode::Scratchpad) {
         FocusScratchpad();
@@ -512,6 +723,8 @@ DesktopNotesPalette DesktopNotesWidget::GetPaletteForTheme(model::SystemTheme th
         p.accentText    = RGB(255, 255, 255);
         p.buttonBg      = RGB(236, 239, 243);
         p.buttonHover   = RGB(222, 227, 234);
+        p.acceptBg      = RGB(16, 124, 65);
+        p.acceptHover   = RGB(24, 152, 82);
         p.dangerHover   = RGB(196, 43, 28);
         p.scrollTrack   = RGB(232, 234, 238);
         p.scrollThumb   = RGB(176, 180, 188);
@@ -531,6 +744,8 @@ DesktopNotesPalette DesktopNotesWidget::GetPaletteForTheme(model::SystemTheme th
     p.accentText    = RGB(16, 20, 24);
     p.buttonBg      = RGB(50, 50, 54);
     p.buttonHover   = RGB(66, 66, 72);
+    p.acceptBg      = RGB(16, 124, 65);
+    p.acceptHover   = RGB(24, 152, 82);
     p.dangerHover   = RGB(180, 48, 48);
     p.scrollTrack   = RGB(46, 46, 50);
     p.scrollThumb   = RGB(104, 106, 112);
@@ -586,7 +801,11 @@ uint8_t DesktopNotesWidget::OpacityPercentToAlpha(uint8_t opacityPct) noexcept {
     return static_cast<uint8_t>(std::lround((static_cast<double>(clamped) * 255.0) / 100.0));
 }
 
-DesktopNotesLayout DesktopNotesWidget::ComputeLayout(int width, int height, int dpi) noexcept {
+DesktopNotesLayout DesktopNotesWidget::ComputeLayout(int  width,
+                                                     int  height,
+                                                     int  dpi,
+                                                     bool taskInputVisible,
+                                                     int  taskInputLines) noexcept {
     DesktopNotesLayout layout{};
     if (width <= 0 || height <= 0) {
         return layout;
@@ -626,12 +845,9 @@ DesktopNotesLayout DesktopNotesWidget::ComputeLayout(int width, int height, int 
 
     layout.sidebarRect     = {sidebarL, bodyTop, sidebarR, bodyBottom};
     layout.sidebarDividerX = sidebarL - railGap / 2;
-    layout.listRect        = {pad,
-                              bodyTop,
-                              std::max<int>(pad + ScaleByDpi(80, dpi), sidebarL - railGap),
-                              bodyBottom};
 
-    layout.scratchpadBoxRect = layout.listRect;
+    const int mainRight      = std::max<int>(pad + ScaleByDpi(80, dpi), sidebarL - railGap);
+    layout.scratchpadBoxRect = {pad, bodyTop, mainRight, bodyBottom};
     const int inset          = ScaleByDpi(2, dpi);
     layout.scratchpadCtrlRect = {
         layout.scratchpadBoxRect.left + inset,
@@ -640,6 +856,37 @@ DesktopNotesLayout DesktopNotesWidget::ComputeLayout(int width, int height, int 
                       layout.scratchpadBoxRect.right - inset),
         std::max<int>(layout.scratchpadBoxRect.top + inset + 20,
                       layout.scratchpadBoxRect.bottom - inset)};
+
+    if (taskInputVisible) {
+        const int clampedLines = std::clamp(taskInputLines, 1, kMaxWidgetInputLines);
+        const int baseInputH   = ScaleByDpi(28, dpi);
+        const int extraLineH   = ScaleByDpi(16, dpi);
+        const int inputH       = baseInputH + (clampedLines - 1) * extraLineH;
+        const int acceptW      = ScaleByDpi(28, dpi);
+        const int inGap        = ScaleByDpi(4, dpi);
+        const int listGap      = ScaleByDpi(8, dpi);
+        const int inputTop     = std::max<int>(bodyTop + ScaleByDpi(32, dpi), bodyBottom - inputH);
+
+        layout.listRect      = {pad,
+                                bodyTop,
+                                mainRight,
+                                std::max<int>(bodyTop + ScaleByDpi(24, dpi), inputTop - listGap)};
+        layout.taskInputBox  = {pad,
+                                inputTop,
+                                std::max<int>(pad + 40, mainRight - acceptW - inGap),
+                                bodyBottom};
+        const int editPadX   = ScaleByDpi(6, dpi);
+        const int editPadY   = ScaleByDpi(5, dpi);
+        layout.taskEditRect  = {layout.taskInputBox.left + editPadX,
+                                layout.taskInputBox.top + editPadY,
+                                std::max<int>(layout.taskInputBox.left + editPadX + 16,
+                                              layout.taskInputBox.right - editPadX),
+                                std::max<int>(layout.taskInputBox.top + editPadY + 14,
+                                              layout.taskInputBox.bottom - editPadY)};
+        layout.taskAcceptBtn = {mainRight - acceptW, bodyBottom - baseInputH, mainRight, bodyBottom};
+    } else {
+        layout.listRect = {pad, bodyTop, mainRight, bodyBottom};
+    }
 
     const int bx = sidebarL + (sidebarR - sidebarL - railBtnSz) / 2;
     int       by = bodyTop + ScaleByDpi(2, dpi);
@@ -746,7 +993,8 @@ DesktopNotesHitResult DesktopNotesWidget::HitTest(
     int                                     y,
     const DesktopNotesLayout&               layout,
     const std::vector<DesktopNoteRowRects>& rows,
-    WidgetViewMode                          viewMode) noexcept {
+    WidgetViewMode                          viewMode,
+    bool                                    taskInputVisible) noexcept {
     if (PointInRect(x, y, layout.openDashboardBtn)) {
         return {DesktopNotesAction::OpenDashboard, 0};
     }
@@ -765,6 +1013,9 @@ DesktopNotesHitResult DesktopNotesWidget::HitTest(
         }
         return {};
     }
+    if (taskInputVisible && PointInRect(x, y, layout.taskAcceptBtn)) {
+        return {DesktopNotesAction::AcceptTaskInput, 0};
+    }
     if (PointInRect(x, y, layout.listRect)) {
         for (const auto& row : rows) {
             if (PointInRect(x, y, row.rowRect)) {
@@ -776,10 +1027,11 @@ DesktopNotesHitResult DesktopNotesWidget::HitTest(
 }
 
 const wchar_t* DesktopNotesWidget::GetTooltipForAction(DesktopNotesAction action,
-                                                       WidgetViewMode     viewMode) noexcept {
+                                                       WidgetViewMode     viewMode,
+                                                       bool               taskInputVisible) noexcept {
     switch (action) {
         case DesktopNotesAction::CreateNewTask:
-            return L"New Task";
+            return taskInputVisible ? L"Close New Task" : L"New Task";
         case DesktopNotesAction::CreateNewNote:
             return L"New Note";
         case DesktopNotesAction::ToggleScratchpadMode:
@@ -822,7 +1074,8 @@ void DesktopNotesWidget::DestroyFonts() noexcept {
     del(strikeFont_);
     del(smallFont_);
     del(buttonFont_);
-    fontDpi_ = 0;
+    fontDpi_          = 0;
+    lastTaskEditFont_ = nullptr;
 }
 
 void DesktopNotesWidget::RecalculateLayout() {
@@ -833,8 +1086,10 @@ void DesktopNotesWidget::RecalculateLayout() {
     if (!GetClientRect(hwnd_, &rc)) {
         return;
     }
-    const int dpi = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
-    layout_       = ComputeLayout(rc.right - rc.left, rc.bottom - rc.top, dpi);
+    const int  dpi        = (viewModel_.dpiScale > 0) ? viewModel_.dpiScale : constants::kBaseDpi;
+    const bool showInput  = (viewModel_.viewMode == WidgetViewMode::Tasks && taskInputVisible_);
+    layout_               = ComputeLayout(
+        rc.right - rc.left, rc.bottom - rc.top, dpi, showInput, taskInputLines_);
     if (viewModel_.items != nullptr) {
         const auto visibleItems = FilterItems(*viewModel_.items, viewModel_.showCompleted);
         noteRows_               = ComputeNoteRows(
@@ -874,7 +1129,10 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
     const model::SystemTheme  effectiveTheme = ResolveEffectiveTheme(viewModel.themeMode,
                                                                     viewModel.systemTheme);
     const DesktopNotesPalette pal            = GetPaletteForTheme(effectiveTheme);
-    const DesktopNotesLayout  layout         = ComputeLayout(width, height, dpi);
+    const bool                showTaskInput  =
+        (viewModel.viewMode == WidgetViewMode::Tasks && viewModel.taskInputVisible);
+    const DesktopNotesLayout  layout         = ComputeLayout(
+        width, height, dpi, showTaskInput, viewModel.taskInputLines);
 
     // Double-buffered offscreen paint for zero flicker
     HDC     memDc  = CreateCompatibleDC(targetDc);
@@ -1042,6 +1300,21 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
         }
 
         RestoreDC(memDc, savedDc);
+
+        // Collapsible bottom New Task input frame + green submit button (appears on demand)
+        if (showTaskInput) {
+            const int inputRadius = ScaleByDpi(6, dpi);
+            DrawRoundedBox(memDc, layout.taskInputBox, inputRadius, pal.inputBg, pal.accent);
+
+            const bool acceptHover =
+                (viewModel.hovered.action == DesktopNotesAction::AcceptTaskInput);
+            const COLORREF accFill = acceptHover ? pal.acceptHover : pal.acceptBg;
+            DrawRoundedBox(memDc, layout.taskAcceptBtn, inputRadius, accFill, accFill);
+            SelectObject(memDc, buttonFont_ != nullptr ? buttonFont_ : smallFont_);
+            SetTextColor(memDc, RGB(255, 255, 255));
+            RECT accRc = layout.taskAcceptBtn;
+            DrawTextW(memDc, L"\x2713", -1, &accRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
     }
 
     // Right Quick-Access Sidebar (adjacent to scrollbar, icons only)
@@ -1082,7 +1355,7 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
         };
 
         const COLORREF taskFg =
-            drawRailBtn(layout.btnNewTask, DesktopNotesAction::CreateNewTask, false, false);
+            drawRailBtn(layout.btnNewTask, DesktopNotesAction::CreateNewTask, showTaskInput, false);
         DrawNewTaskIcon(memDc, layout.btnNewTask, taskFg, dpi);
 
         const COLORREF noteFg =
@@ -1116,8 +1389,9 @@ void DesktopNotesWidget::UpdateHover(int x, int y) {
         (viewModel_.viewMode == WidgetViewMode::Tasks) &&
         (scroll_.dragging || (ScrollHelper::HitTest(x, y, scrollbar_) != ScrollbarHit::None));
     const DesktopNotesHitResult next =
-        nextSbHover ? DesktopNotesHitResult{}
-                    : HitTest(x, y, layout_, noteRows_, viewModel_.viewMode);
+        nextSbHover
+            ? DesktopNotesHitResult{}
+            : HitTest(x, y, layout_, noteRows_, viewModel_.viewMode, taskInputVisible_);
 
     if (next.action != viewModel_.hovered.action || next.itemId != viewModel_.hovered.itemId ||
         nextSbHover != scroll_.hovered) {
@@ -1128,7 +1402,7 @@ void DesktopNotesWidget::UpdateHover(int x, int y) {
         scrollbar_                  = ScrollHelper::ComputeMetrics(
             layout_.listRect, totalContentH_, scroll_.offset, dpi, scroll_.hovered || scroll_.dragging);
 
-        if (GetTooltipForAction(next.action, viewModel_.viewMode) != nullptr) {
+        if (GetTooltipForAction(next.action, viewModel_.viewMode, taskInputVisible_) != nullptr) {
             ScheduleTooltip(next.action);
         } else {
             HideTooltip();
@@ -1158,7 +1432,7 @@ void DesktopNotesWidget::ShowTooltipForAction(DesktopNotesAction action) {
     if (hwnd_ == nullptr || !IsWindow(hwnd_) || instance_ == nullptr) {
         return;
     }
-    const wchar_t* text = GetTooltipForAction(action, viewModel_.viewMode);
+    const wchar_t* text = GetTooltipForAction(action, viewModel_.viewMode, taskInputVisible_);
     if (text == nullptr) {
         HideTooltip();
         return;
@@ -1457,6 +1731,61 @@ bool DesktopNotesWidget::HandleGesture(LPARAM lParam) {
     return handled;
 }
 
+LRESULT CALLBACK DesktopNotesWidget::TaskEditSubclassProc(HWND   hwnd,
+                                                          UINT   msg,
+                                                          WPARAM wParam,
+                                                          LPARAM lParam) {
+    auto* self = reinterpret_cast<DesktopNotesWidget*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self != nullptr && msg == WM_KEYDOWN) {
+        if (wParam == VK_RETURN) {
+            const bool shiftDown = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (shiftDown) {
+                SendMessageW(hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"\r\n"));
+                self->SyncTaskInputLines();
+                return 0;
+            }
+            PostMessageW(self->hwnd_, kMsgCommitWidgetTodo, 0, 0);
+            return 0;
+        }
+        if (wParam == VK_ESCAPE) {
+            PostMessageW(self->hwnd_, kMsgCancelWidgetTodo, 0, 0);
+            return 0;
+        }
+    }
+    if (self != nullptr && msg == WM_CHAR && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
+        return 0;
+    }
+    if (self != nullptr && msg == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 && GetFocus() != hwnd) {
+        const LRESULT res = (self->origTaskEditProc_ != nullptr)
+                                ? CallWindowProcW(self->origTaskEditProc_, hwnd, msg, wParam, lParam)
+                                : DefWindowProcW(hwnd, msg, wParam, lParam);
+        HDC dc = GetDC(hwnd);
+        if (dc != nullptr) {
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const model::SystemTheme effectiveTheme =
+                ResolveEffectiveTheme(self->viewModel_.themeMode, self->viewModel_.systemTheme);
+            const DesktopNotesPalette pal = GetPaletteForTheme(effectiveTheme);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, pal.textSecondary);
+            HGDIOBJ oldF =
+                (self->itemFont_ != nullptr) ? SelectObject(dc, self->itemFont_) : nullptr;
+            DrawTextW(dc,
+                      L"New task... (Shift+Enter: line)",
+                      -1,
+                      &rc,
+                      DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (oldF != nullptr) SelectObject(dc, oldF);
+            ReleaseDC(hwnd, dc);
+        }
+        return res;
+    }
+    if (self != nullptr && self->origTaskEditProc_ != nullptr) {
+        return CallWindowProcW(self->origTaskEditProc_, hwnd, msg, wParam, lParam);
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
 LRESULT CALLBACK DesktopNotesWidget::StaticWndProc(HWND   hwnd,
                                                    UINT   msg,
                                                    WPARAM wParam,
@@ -1482,16 +1811,26 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
             return 1;
 
         case WM_MOUSEACTIVATE:
-            if (viewModel_.viewMode == WidgetViewMode::Scratchpad) {
+            if (viewModel_.viewMode == WidgetViewMode::Scratchpad || taskInputVisible_) {
                 POINT pt{};
                 if (GetCursorPos(&pt)) {
                     ScreenToClient(hwnd, &pt);
-                    if (PointInRect(pt.x, pt.y, layout_.scratchpadBoxRect)) {
+                    if (viewModel_.viewMode == WidgetViewMode::Scratchpad &&
+                        PointInRect(pt.x, pt.y, layout_.scratchpadBoxRect)) {
+                        return MA_ACTIVATE;
+                    }
+                    if (taskInputVisible_ && PointInRect(pt.x, pt.y, layout_.taskInputBox)) {
                         return MA_ACTIVATE;
                     }
                 }
             }
             return MA_NOACTIVATE;
+
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_INACTIVE && taskInputVisible_) {
+                HideTaskInput(false);
+            }
+            return 0;
 
         case WM_NCHITTEST:
             return HTCLIENT;
@@ -1499,12 +1838,25 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_SIZE:
             RecalculateLayout();
             SyncScratchpadEditor();
+            SyncTaskInputControl();
             InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+
+        case kMsgCommitWidgetTodo:
+            CommitTaskInput();
+            return 0;
+
+        case kMsgCancelWidgetTodo:
+            HideTaskInput(true);
             return 0;
 
         case WM_COMMAND: {
             const UINT ctrlId = LOWORD(wParam);
             const UINT code   = HIWORD(wParam);
+            if (ctrlId == kCtrlIdTaskInput && code == EN_CHANGE) {
+                SyncTaskInputLines();
+                return 0;
+            }
             if (ctrlId == kCtrlIdScratchpad && code == EN_CHANGE) {
                 if (!scratchpadEditor_.IsSuppressingNotifications()) {
                     const std::wstring text       = scratchpadEditor_.GetText();
@@ -1525,6 +1877,15 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_CTLCOLOREDIT: {
             auto* dc       = reinterpret_cast<HDC>(wParam);
             auto* editCtrl = reinterpret_cast<HWND>(lParam);
+            if (editCtrl != nullptr && editCtrl == taskEditHwnd_) {
+                const model::SystemTheme effectiveTheme =
+                    ResolveEffectiveTheme(viewModel_.themeMode, viewModel_.systemTheme);
+                const DesktopNotesPalette pal = GetPaletteForTheme(effectiveTheme);
+                EnsureTaskInputBrush(pal.inputBg);
+                SetTextColor(dc, pal.textPrimary);
+                SetBkColor(dc, pal.inputBg);
+                return reinterpret_cast<LRESULT>(taskInputBrush_);
+            }
             if (editCtrl != nullptr && editCtrl == scratchpadEditor_.GetHwnd() &&
                 !scratchpadEditor_.IsRichEdit()) {
                 SetTextColor(dc, scratchpadEditor_.GetTextColor());
@@ -1674,7 +2035,7 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
             }
 
             const DesktopNotesHitResult hit =
-                HitTest(x, y, layout_, noteRows_, viewModel_.viewMode);
+                HitTest(x, y, layout_, noteRows_, viewModel_.viewMode, taskInputVisible_);
             if (!viewModel_.locked && hit.action == DesktopNotesAction::None) {
                 POINT pt{};
                 GetCursorPos(&pt);
@@ -1703,9 +2064,13 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
             pressedHit_                         = {};
             if (pressed.action != DesktopNotesAction::None) {
                 const DesktopNotesHitResult hit =
-                    HitTest(x, y, layout_, noteRows_, viewModel_.viewMode);
-                if (hit.action == pressed.action && hit.itemId == pressed.itemId && onAction_) {
-                    onAction_(hit.action, hit.itemId);
+                    HitTest(x, y, layout_, noteRows_, viewModel_.viewMode, taskInputVisible_);
+                if (hit.action == pressed.action && hit.itemId == pressed.itemId) {
+                    if (hit.action == DesktopNotesAction::AcceptTaskInput) {
+                        CommitTaskInput();
+                    } else if (onAction_) {
+                        onAction_(hit.action, hit.itemId);
+                    }
                 }
             }
             return 0;
@@ -1745,6 +2110,7 @@ LRESULT DesktopNotesWidget::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LP
             }
             RecalculateLayout();
             SyncScratchpadEditor();
+            SyncTaskInputControl();
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }

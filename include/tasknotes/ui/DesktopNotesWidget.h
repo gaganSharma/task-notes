@@ -22,6 +22,7 @@ enum class DesktopNotesAction {
     ToggleItem,
     OpenDashboard,
     CreateNewTask,
+    AcceptTaskInput,
     CreateNewNote,
     ToggleScratchpadMode,
     ClearScratchpad
@@ -50,6 +51,8 @@ struct DesktopNotesPalette {
     COLORREF accentText    = RGB(20, 20, 20);
     COLORREF buttonBg      = RGB(52, 52, 52);
     COLORREF buttonHover   = RGB(68, 68, 68);
+    COLORREF acceptBg      = RGB(16, 124, 65);
+    COLORREF acceptHover   = RGB(24, 152, 82);
     COLORREF dangerHover   = RGB(180, 48, 48);
     COLORREF scrollTrack   = RGB(48, 48, 48);
     COLORREF scrollThumb   = RGB(106, 106, 106);
@@ -76,13 +79,18 @@ struct DesktopNotesLayout {
     RECT btnClearScratchpad  = {0, 0, 0, 0};
     RECT scratchpadBoxRect   = {0, 0, 0, 0};
     RECT scratchpadCtrlRect  = {0, 0, 0, 0};
+    RECT taskInputBox        = {0, 0, 0, 0};
+    RECT taskEditRect        = {0, 0, 0, 0};
+    RECT taskAcceptBtn       = {0, 0, 0, 0};
 };
 
 struct DesktopNotesViewModel {
-    const std::vector<todo::TodoItem>* items         = nullptr;
-    WidgetViewMode                     viewMode      = WidgetViewMode::Tasks;
+    const std::vector<todo::TodoItem>* items                = nullptr;
+    WidgetViewMode                     viewMode             = WidgetViewMode::Tasks;
     bool                               scratchpadHasContent = false;
-    model::SystemTheme                 systemTheme   = model::SystemTheme::Dark;
+    bool                               taskInputVisible     = false;
+    int                                taskInputLines       = 1;
+    model::SystemTheme                 systemTheme          = model::SystemTheme::Dark;
     model::WidgetThemeMode             themeMode     = model::WidgetThemeMode::Auto;
     model::WidgetSizePreset            sizePreset    = model::WidgetSizePreset::Medium;
     bool                               locked        = true;
@@ -106,10 +114,12 @@ struct DesktopNotesViewModel {
 class DesktopNotesWidget {
 public:
     static constexpr UINT kCtrlIdScratchpad = 4005;
+    static constexpr UINT kCtrlIdTaskInput  = 4006;
 
     using ActionCallback            = std::function<void(DesktopNotesAction, uint64_t)>;
     using PositionCallback          = std::function<void(int x, int y)>;
     using ScratchpadChangedCallback = std::function<void(const std::wstring&)>;
+    using TodoAddCallback           = std::function<void(const std::wstring&)>;
 
     DesktopNotesWidget() = default;
     ~DesktopNotesWidget();
@@ -120,7 +130,8 @@ public:
     bool Initialize(HINSTANCE                 instance,
                     ActionCallback            onAction,
                     PositionCallback          onPositionChanged   = {},
-                    ScratchpadChangedCallback onScratchpadChanged = {});
+                    ScratchpadChangedCallback onScratchpadChanged = {},
+                    TodoAddCallback           onTodoAdd           = {});
     void Shutdown() noexcept;
 
     // Shows or hides the widget and applies placement, Z-order layer, theme, and opacity.
@@ -128,6 +139,13 @@ public:
                     int                          desiredX,
                     int                          desiredY,
                     const DesktopNotesViewModel& viewModel);
+
+    // Collapsible inline New Task input field (appears on demand, collapses on submit/Esc/blur).
+    void ShowTaskInput();
+    void HideTaskInput(bool clearText = true);
+    void ToggleTaskInput();
+    bool IsTaskInputVisible() const noexcept;
+    void CommitTaskInput();
 
     // In-memory Scratchpad editor accessors (never written to disk).
     void         SetScratchpadText(const std::wstring& lfText);
@@ -156,7 +174,11 @@ public:
                                                               model::WidgetSizePreset preset,
                                                               const RECT&             workArea,
                                                               int                     dpi) noexcept;
-    static DesktopNotesLayout               ComputeLayout(int width, int height, int dpi) noexcept;
+    static DesktopNotesLayout               ComputeLayout(int  width,
+                                                          int  height,
+                                                          int  dpi,
+                                                          bool taskInputVisible = false,
+                                                          int  taskInputLines   = 1) noexcept;
     static std::vector<const todo::TodoItem*> FilterItems(const std::vector<todo::TodoItem>& items,
                                                           bool                               showCompleted);
     static std::vector<DesktopNoteRowRects> ComputeNoteRows(const RECT&                              listRect,
@@ -168,9 +190,11 @@ public:
                                                     int                                     y,
                                                     const DesktopNotesLayout&               layout,
                                                     const std::vector<DesktopNoteRowRects>& rows,
-                                                    WidgetViewMode                          viewMode = WidgetViewMode::Tasks) noexcept;
+                                                    WidgetViewMode                          viewMode         = WidgetViewMode::Tasks,
+                                                    bool                                    taskInputVisible = false) noexcept;
     static const wchar_t*                   GetTooltipForAction(DesktopNotesAction action,
-                                                                WidgetViewMode     viewMode) noexcept;
+                                                                WidgetViewMode     viewMode,
+                                                                bool               taskInputVisible = false) noexcept;
     static uint8_t                          OpacityPercentToAlpha(uint8_t opacityPct) noexcept;
 
 private:
@@ -178,6 +202,10 @@ private:
     void ApplyWindowLayerOwner(bool topmost);
     void ApplyActivationStyle(bool allowActivate);
     void SyncScratchpadEditor();
+    void SyncTaskInputControl();
+    void SyncTaskInputLines();
+    void EnsureTaskInputBrush(COLORREF bgColor);
+    void DestroyTaskInputBrush() noexcept;
     bool EnsureFonts(int dpi);
     void DestroyFonts() noexcept;
     void RecalculateLayout();
@@ -196,9 +224,12 @@ private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT                 HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK StaticTooltipWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK TaskEditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     HINSTANCE                        instance_          = nullptr;
     HWND                             hwnd_              = nullptr;
+    HWND                             taskEditHwnd_      = nullptr;
+    WNDPROC                          origTaskEditProc_  = nullptr;
     HWND                             tooltipHwnd_       = nullptr;
     std::wstring                     tooltipText_{};
     DesktopNotesAction               pendingTipAction_  = DesktopNotesAction::None;
@@ -207,6 +238,7 @@ private:
     ActionCallback                   onAction_{};
     PositionCallback                 onPositionChanged_{};
     ScratchpadChangedCallback        onScratchpadChanged_{};
+    TodoAddCallback                  onTodoAdd_{};
     NotesEditorControl               scratchpadEditor_{};
     DesktopNotesViewModel            viewModel_{};
     DesktopNotesLayout               layout_{};
@@ -222,6 +254,13 @@ private:
     bool                             trackingMouse_      = false;
     bool                             appliedTopmost_     = false;
     bool                             appliedActivatable_ = false;
+    bool                             taskInputVisible_   = false;
+    int                              taskInputLines_     = 1;
+    bool                             taskEditShown_      = false;
+    RECT                             lastTaskEditRect_   = {0, 0, 0, 0};
+    HFONT                            lastTaskEditFont_   = nullptr;
+    HBRUSH                           taskInputBrush_     = nullptr;
+    COLORREF                         taskInputBrushClr_  = CLR_INVALID;
     int                              fontDpi_        = 0;
     HFONT                            titleFont_      = nullptr;
     HFONT                            itemFont_       = nullptr;
