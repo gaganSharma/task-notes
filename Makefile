@@ -24,6 +24,7 @@ LDFLAGS  := -static-libgcc -static-libstdc++
 CORE_SRCS := \
 	src/app/AppController.cpp \
 	src/config/ConfigManager.cpp \
+	src/notes/MarkdownParser.cpp \
 	src/notes/NotesStore.cpp \
 	src/todo/TodoStore.cpp \
 	src/ui/DesktopNotesWidget.cpp \
@@ -34,7 +35,7 @@ CORE_SRCS := \
 	src/ui/ScrollHelper.cpp
 
 APP_SRCS  := src/main.cpp
-TEST_SRCS := tests/test_main.cpp tests/test_todo.cpp tests/test_notes_store.cpp tests/test_notes_view.cpp tests/test_scratchpad_view.cpp tests/test_scroll.cpp tests/test_config.cpp tests/test_desktop_notes.cpp tests/test_dashboard.cpp tests/test_app.cpp
+TEST_SRCS := tests/test_main.cpp tests/test_todo.cpp tests/test_markdown.cpp tests/test_notes_store.cpp tests/test_notes_view.cpp tests/test_scratchpad_view.cpp tests/test_scroll.cpp tests/test_config.cpp tests/test_desktop_notes.cpp tests/test_dashboard.cpp tests/test_app.cpp
 
 CORE_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(CORE_SRCS))
 APP_OBJS  := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(APP_SRCS))
