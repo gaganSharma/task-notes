@@ -288,6 +288,7 @@ ui::DashboardViewModel AppController::BuildDashboardViewModel() const noexcept {
     vm.notes.wordWrap         = config_.notesWordWrap;
     vm.notes.autoSave         = config_.notesAutoSave;
     vm.notes.monospace        = config_.notesMonospace;
+    vm.notes.markdownEnabled  = config_.notesMarkdown;
     vm.notes.fontSizePt       = config_.notesFontSizePt;
     vm.notes.systemTheme      = systemTheme_;
     vm.notes.dpiScale         = vm.dpiScale;
@@ -714,6 +715,14 @@ void AppController::OnDashboardAction(ui::DashboardAction action, uint64_t itemI
         case ui::DashboardAction::NotesFontSize12:
             config_.notesFontSizePt = 12;
             changed                 = true;
+            break;
+        case ui::DashboardAction::NotesMarkdownOn:
+            config_.notesMarkdown = true;
+            changed               = true;
+            break;
+        case ui::DashboardAction::NotesMarkdownOff:
+            config_.notesMarkdown = false;
+            changed               = true;
             break;
         case ui::DashboardAction::Exit:
             RequestGracefulExit();

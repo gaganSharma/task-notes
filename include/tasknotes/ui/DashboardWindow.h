@@ -53,6 +53,8 @@ enum class DashboardAction {
     NotesFontSize9,
     NotesFontSize10,
     NotesFontSize12,
+    NotesMarkdownOn,
+    NotesMarkdownOff,
     Exit
 };
 
@@ -177,6 +179,11 @@ struct DashboardLayout {
     RECT btnNotesSize9          = {0, 0, 0, 0};
     RECT btnNotesSize10         = {0, 0, 0, 0};
     RECT btnNotesSize12         = {0, 0, 0, 0};
+
+    RECT cardNotesMarkdown      = {0, 0, 0, 0};
+    RECT lblNotesMarkdown       = {0, 0, 0, 0};
+    RECT btnNotesMarkdownOn     = {0, 0, 0, 0};
+    RECT btnNotesMarkdownOff    = {0, 0, 0, 0};
 };
 
 struct DashboardViewModel {

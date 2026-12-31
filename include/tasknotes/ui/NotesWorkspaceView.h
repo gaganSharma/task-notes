@@ -87,6 +87,7 @@ struct NotesViewModel {
     bool                                    wordWrap               = true;
     bool                                    autoSave               = true;
     bool                                    monospace              = false;
+    bool                                    markdownEnabled        = true;
     uint8_t                                 fontSizePt             = constants::kDefaultNotesFontPt;
     model::SystemTheme                      systemTheme            = model::SystemTheme::Dark;
     int                                     dpiScale               = constants::kBaseDpi;

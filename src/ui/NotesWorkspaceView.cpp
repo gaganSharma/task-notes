@@ -131,6 +131,9 @@ bool NotesWorkspaceView::Initialize(HWND           hostHwnd,
 
     const bool editorOk = editorCtrl_.Initialize(
         hostHwnd_, instance_, kCtrlIdBody, [this](EditorShortcut sc) { OnShortcut(sc); });
+    if (editorOk) {
+        editorCtrl_.SetMarkdownEnabled(viewModel_.markdownEnabled);
+    }
     return searchEditHwnd_ != nullptr && titleEditHwnd_ != nullptr && editorOk;
 }
 
@@ -520,6 +523,7 @@ void NotesWorkspaceView::UpdateView(const NotesViewModel& viewModel,
     EnsureFonts(dpi);
 
     const NotesPalette pal = GetPaletteForTheme(viewModel_.systemTheme);
+    editorCtrl_.SetMarkdownEnabled(viewModel_.markdownEnabled);
     editorCtrl_.ApplyFont(viewModel_.fontSizePt, dpi, viewModel_.monospace);
     editorCtrl_.ApplyTheme(viewModel_.systemTheme, pal.inputBg, pal.textPrimary);
     editorCtrl_.SetWordWrap(viewModel_.wordWrap);
@@ -845,6 +849,7 @@ bool NotesWorkspaceView::HandleCommand(WPARAM wParam, LPARAM /*lParam*/) {
             if (!hasExplicitTitle_) {
                 SyncAutoTitleFromBody();
             }
+            editorCtrl_.RefreshMarkdownFormatting();
             MarkDirtyAndScheduleAutoSave();
         }
         return true;

@@ -140,12 +140,17 @@ int RunDashboardTests() {
                "Dashboard_SettingsHitTestThemeAuto");
 
     const auto setBottom =
-        DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Settings, 1200);
+        DashboardWindow::ComputeLayout(780, 540, 96, DashboardTab::Settings, 1400);
     const int size12Cx = (setBottom.btnNotesSize12.left + setBottom.btnNotesSize12.right) / 2;
     const int size12Cy = (setBottom.btnNotesSize12.top + setBottom.btnNotesSize12.bottom) / 2;
     ExpectTrue(DashboardWindow::HitTest(size12Cx, size12Cy, DashboardTab::Settings, setBottom).action ==
                    DashboardAction::NotesFontSize12,
                "Dashboard_SettingsScrolledHitTestNotesSizeCard");
+    const int mdOffCx = (setBottom.btnNotesMarkdownOff.left + setBottom.btnNotesMarkdownOff.right) / 2;
+    const int mdOffCy = (setBottom.btnNotesMarkdownOff.top + setBottom.btnNotesMarkdownOff.bottom) / 2;
+    ExpectTrue(DashboardWindow::HitTest(mdOffCx, mdOffCy, DashboardTab::Settings, setBottom).action ==
+                   DashboardAction::NotesMarkdownOff,
+               "Dashboard_SettingsScrolledHitTestNotesMarkdownCard");
 
     // Headless 32-bit DIB rendering verification for Tasks, Notes & Settings tabs
     DashboardWindow    dash;

@@ -55,6 +55,7 @@ struct UserConfiguration {
     bool     notesMonospace        = false;
     uint8_t  notesFontSizePt       = constants::kDefaultNotesFontPt;
     bool     notesSidebarCollapsed = false;
+    bool     notesMarkdown         = true;
 };
 
 } // namespace tasknotes::model

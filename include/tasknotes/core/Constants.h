@@ -41,8 +41,9 @@ inline constexpr wchar_t kRegValActiveNotePageId[]    = L"ActiveNotePageId";
 inline constexpr wchar_t kRegValNotesWordWrap[]       = L"NotesWordWrap";
 inline constexpr wchar_t kRegValNotesAutoSave[]       = L"NotesAutoSave";
 inline constexpr wchar_t kRegValNotesMonospace[]      = L"NotesMonospace";
-inline constexpr wchar_t kRegValNotesFontSizePt[]     = L"NotesFontSizePt";
-inline constexpr wchar_t kRegValNotesSidebarCollapsed[] = L"NotesSidebarCollapsed";
+inline constexpr wchar_t kRegValNotesFontSizePt[]        = L"NotesFontSizePt";
+inline constexpr wchar_t kRegValNotesSidebarCollapsed[]  = L"NotesSidebarCollapsed";
+inline constexpr wchar_t kRegValNotesMarkdown[]          = L"NotesMarkdown";
 
 // Base DPI & geometry (at 96 DPI / 100% scale)
 inline constexpr int kBaseDpi                 = 96;
