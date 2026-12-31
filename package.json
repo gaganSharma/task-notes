@@ -1,7 +1,7 @@
 {
   "name": "task-notes",
   "displayName": "TaskNotes",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Zero-dependency native C++17 Win32 Windows 11-themed permanent Homescreen Tasks & Notes widget with standalone Sidebar Dashboard, live two-way sync, and System Tray control.",
   "author": "Gagan Sharma",
   "copyright": "Copyright (C) 2026 Gagan Sharma",
