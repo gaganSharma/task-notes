@@ -1,12 +1,12 @@
 # TaskNotes — User Guide
 
-End-user manual for configuring and running **TaskNotes** (`v1.4.0`) on Windows 10 and Windows 11.
+End-user manual for configuring and running **TaskNotes** (`v1.5.0`) on Windows 10 and Windows 11.
 
 ---
 
 ## 1. Launching & System Tray
 
-Run `.\run_latest.bat` (or `build\v1.4.0\TaskNotes.exe` directly):
+Run `.\run_latest.bat` (or `build\v1.5.0\TaskNotes.exe` directly):
 - Launches the **Homescreen Tasks Notes** card cleanly at the top-right of your primary monitor, complete with a slim icon-only **Right Quick-Access Sidebar** adjacent to the scrollbar (**New Task**, **New Note**, **Switch to/from Scratchpad**, and **Clear Scratchpad** in Scratchpad mode) with hover tooltips.
 - Adds a compact **TaskNotes** icon to your Windows System Tray:
   - **Left-Click**: Opens the **Tasks, Notes & Settings Dashboard**.
