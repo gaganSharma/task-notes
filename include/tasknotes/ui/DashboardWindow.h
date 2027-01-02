@@ -3,6 +3,7 @@
 #include "tasknotes/model/Types.h"
 #include "tasknotes/notes/NoteTypes.h"
 #include "tasknotes/todo/TodoStore.h"
+#include "tasknotes/ui/DailyScheduleView.h"
 #include "tasknotes/ui/NotesWorkspaceView.h"
 #include "tasknotes/ui/ScratchpadView.h"
 #include "tasknotes/ui/ScrollHelper.h"
@@ -17,6 +18,7 @@ namespace tasknotes::ui {
 enum class DashboardAction {
     None = 0,
     SelectTabTasks,
+    SelectTabDaily,
     SelectTabScratchpad,
     SelectTabNotes,
     NotesNewPage,
@@ -102,6 +104,7 @@ struct DashboardLayout {
     RECT contentRect      = {0, 0, 0, 0};
     RECT sidebarTitleRect   = {0, 0, 0, 0};
     RECT tabTasksBtn        = {0, 0, 0, 0};
+    RECT tabDailyBtn        = {0, 0, 0, 0};
     RECT tabScratchpadBtn   = {0, 0, 0, 0};
     RECT tabNotesBtn        = {0, 0, 0, 0};
     RECT newNoteBtn         = {0, 0, 0, 0};
@@ -192,6 +195,7 @@ struct DashboardViewModel {
     size_t                             totalNotesCount = 0;
     NotesViewModel                     notes{};
     ScratchpadViewModel                scratchpad{};
+    DailyScheduleViewModel             daily{};
     model::UserConfiguration           config{};
     model::SystemTheme                 systemTheme     = model::SystemTheme::Dark;
     int                                dpiScale                  = constants::kBaseDpi;
@@ -227,7 +231,9 @@ public:
                     NotesWorkspaceView::ActionCallback onNotesAction       = {},
                     NotesWorkspaceView::SaveCallback   onNotesSave         = {},
                     NotesWorkspaceView::SearchCallback onNotesSearch       = {},
-                    ScratchpadView::ChangeCallback     onScratchpadChanged = {});
+                    ScratchpadView::ChangeCallback     onScratchpadChanged = {},
+                    DailyScheduleView::ActionCallback  onDailyAction       = {},
+                    DailyScheduleView::AddTaskCallback onDailyAddTask      = {});
     void Shutdown() noexcept;
 
     bool Show(const DashboardViewModel& viewModel, const DashboardBounds& savedBounds);
@@ -309,6 +315,7 @@ private:
     std::vector<DashboardTodoRowRects> todoRows_{};
     NotesWorkspaceView                 notesView_{};
     ScratchpadView                     scratchpadView_{};
+    DailyScheduleView                  dailyView_{};
     ScrollState                        todoScrollState_{};
     ScrollbarMetrics                   todoScrollbar_{};
     ScrollState                        settingsScrollState_{};

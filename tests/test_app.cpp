@@ -47,6 +47,9 @@ int RunAppTests() {
     auto rScratchpad = AppController::ReduceTrayCommand(IDM_OPEN_SCRATCHPAD, cfg);
     ExpectTrue(rScratchpad.openScratchpad && !rScratchpad.configChanged, "App_OpenScratchpad");
 
+    auto rDaily = AppController::ReduceTrayCommand(IDM_OPEN_DAILY, cfg);
+    ExpectTrue(rDaily.openDaily && !rDaily.configChanged, "App_OpenDaily");
+
     auto r5 = AppController::ReduceTrayCommand(IDM_EXIT, cfg);
     ExpectTrue(r5.requestExit, "App_ExitCommand");
 

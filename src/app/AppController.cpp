@@ -2,11 +2,15 @@
 
 #include "resource.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace tasknotes::app {
 
 namespace {
+
+constexpr UINT_PTR kTimerDailyCheck      = 301;
+constexpr UINT     kDailyCheckIntervalMs = 60000;
 
 using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
 using GetDpiForWindowFn               = UINT(WINAPI*)(HWND);
@@ -54,6 +58,7 @@ AppController::~AppController() {
     desktopWidget_.Shutdown();
     dashboardWindow_.Shutdown();
     if (sentinelHwnd_ != nullptr && IsWindow(sentinelHwnd_)) {
+        KillTimer(sentinelHwnd_, kTimerDailyCheck);
         DestroyWindow(sentinelHwnd_);
         sentinelHwnd_ = nullptr;
     }
@@ -115,6 +120,9 @@ CommandOutcome AppController::ReduceTrayCommand(UINT                      comman
     switch (commandId) {
         case IDM_OPEN_DASHBOARD:
             out.openDashboard = true;
+            break;
+        case IDM_OPEN_DAILY:
+            out.openDaily = true;
             break;
         case IDM_OPEN_SCRATCHPAD:
             out.openScratchpad = true;
@@ -217,6 +225,7 @@ void AppController::ShowTrayContextMenu(int screenX, int screenY) {
     }
 
     AppendMenuW(menu, MF_STRING, IDM_OPEN_DASHBOARD, L"Open Tasks Dashboard");
+    AppendMenuW(menu, MF_STRING, IDM_OPEN_DAILY, L"Open Daily Scheduler");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_SCRATCHPAD, L"Open Scratchpad");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_NOTES, L"Open Notes (Notepad)");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Settings...");
@@ -299,6 +308,21 @@ ui::DashboardViewModel AppController::BuildDashboardViewModel() const noexcept {
     vm.scratchpad.fontSizePt  = config_.notesFontSizePt;
     vm.scratchpad.systemTheme = systemTheme_;
     vm.scratchpad.dpiScale    = vm.dpiScale;
+
+    const std::wstring todayYmd = lastDailyCheckDate_.empty()
+                                      ? schedule::DailyScheduler::CurrentLocalDate()
+                                      : lastDailyCheckDate_;
+    vm.daily.subView          = dailySubView_;
+    vm.daily.scheduledTasks   = &dailyScheduler_.Tasks();
+    vm.daily.scheduledStats   = &dailyTaskStats_;
+    vm.daily.historyRecords   = &selectedDailyRecords_;
+    vm.daily.recentSummaries  = &recentDailySummaries_;
+    vm.daily.todayYmd         = todayYmd;
+    vm.daily.selectedDateYmd  = selectedDailyDate_.empty() ? todayYmd : selectedDailyDate_;
+    vm.daily.canGoPrevDate    = dailyCanGoPrev_;
+    vm.daily.canGoNextDate    = dailyCanGoNext_;
+    vm.daily.systemTheme      = systemTheme_;
+    vm.daily.dpiScale         = vm.dpiScale;
     return vm;
 }
 
@@ -329,8 +353,160 @@ void AppController::OpenDashboard(model::DashboardTab tab) {
         syncingScratchpad_ = true;
         dashboardWindow_.SetScratchpadText(scratchpadBuffer_);
         syncingScratchpad_ = false;
+    } else if (tab == model::DashboardTab::Daily) {
+        CheckAndRunDailyRefresh(false);
+        RebuildDailyViewCache();
     }
     dashboardWindow_.Show(BuildDashboardViewModel(), BuildDashboardBounds());
+}
+
+void AppController::RebuildDailyViewCache() {
+    const std::wstring today = schedule::DailyScheduler::CurrentLocalDate();
+    if (lastDailyCheckDate_.empty()) {
+        lastDailyCheckDate_ = today;
+    }
+
+    dailyTaskStats_.clear();
+    dailyTaskStats_.reserve(dailyScheduler_.Tasks().size());
+    for (const auto& task : dailyScheduler_.Tasks()) {
+        dailyTaskStats_.push_back(dailyScheduler_.GetTaskStats(task.id, today));
+    }
+
+    recentDailySummaries_ = dailyScheduler_.GetRecentDaySummaries(7);
+
+    std::vector<std::wstring> navDates = dailyScheduler_.GetRecordedDates();
+    if (std::find(navDates.begin(), navDates.end(), today) == navDates.end()) {
+        navDates.insert(navDates.begin(), today);
+    }
+
+    if (selectedDailyDate_.empty() ||
+        std::find(navDates.begin(), navDates.end(), selectedDailyDate_) == navDates.end()) {
+        selectedDailyDate_ = today;
+    }
+
+    const auto   it  = std::find(navDates.begin(), navDates.end(), selectedDailyDate_);
+    const size_t idx = (it != navDates.end()) ? static_cast<size_t>(it - navDates.begin()) : 0;
+    dailyCanGoPrev_  = (idx + 1 < navDates.size());
+    dailyCanGoNext_  = (idx > 0);
+
+    selectedDailyRecords_ = dailyScheduler_.GetRecordsForDate(selectedDailyDate_);
+}
+
+bool AppController::CheckAndRunDailyRefresh(bool forceResetAll) {
+    const std::wstring today      = schedule::DailyScheduler::CurrentLocalDate();
+    const bool         dateRolled = (!lastDailyCheckDate_.empty() && lastDailyCheckDate_ != today);
+    const std::wstring prevToday  = lastDailyCheckDate_;
+    lastDailyCheckDate_           = today;
+
+    const size_t refreshed = dailyScheduler_.RefreshForDate(today, todoStore_, forceResetAll);
+    if (dateRolled && (selectedDailyDate_.empty() || selectedDailyDate_ == prevToday)) {
+        selectedDailyDate_ = today;
+    }
+    if (refreshed > 0 || dateRolled) {
+        RebuildDailyViewCache();
+        return true;
+    }
+    return false;
+}
+
+void AppController::SyncDailyStatusForTodo(uint64_t todoId) {
+    const auto* item = todoStore_.FindById(todoId);
+    if (item == nullptr || item->dailyScheduleId == 0) {
+        return;
+    }
+    const std::wstring today = schedule::DailyScheduler::CurrentLocalDate();
+    if (dailyScheduler_.RecordTaskStatus(today, item->dailyScheduleId, item->text, item->completed)) {
+        RebuildDailyViewCache();
+    }
+}
+
+void AppController::OnDailyAction(ui::DailyViewAction action,
+                                  uint64_t            itemId,
+                                  const std::wstring& dateYmd) {
+    switch (action) {
+        case ui::DailyViewAction::ShowScheduled:
+            dailySubView_ = ui::DailySubView::Scheduled;
+            RebuildDailyViewCache();
+            RefreshAllViews();
+            return;
+
+        case ui::DailyViewAction::ShowHistory:
+            dailySubView_ = ui::DailySubView::History;
+            RebuildDailyViewCache();
+            RefreshAllViews();
+            return;
+
+        case ui::DailyViewAction::RefreshToday:
+            CheckAndRunDailyRefresh(true);
+            RebuildDailyViewCache();
+            RefreshAllViews();
+            return;
+
+        case ui::DailyViewAction::ToggleScheduledTask:
+            if (dailyScheduler_.ToggleScheduledTask(itemId)) {
+                const auto* task = dailyScheduler_.FindTask(itemId);
+                if (task != nullptr && task->enabled) {
+                    dailyScheduler_.RefreshForDate(
+                        schedule::DailyScheduler::CurrentLocalDate(), todoStore_, false);
+                }
+                RebuildDailyViewCache();
+                RefreshAllViews();
+            }
+            return;
+
+        case ui::DailyViewAction::DeleteScheduledTask:
+            if (dailyScheduler_.DeleteScheduledTask(itemId)) {
+                todoStore_.UnlinkDailyScheduleId(itemId);
+                RebuildDailyViewCache();
+                RefreshAllViews();
+            }
+            return;
+
+        case ui::DailyViewAction::PrevDate:
+        case ui::DailyViewAction::NextDate: {
+            const std::wstring        today    = schedule::DailyScheduler::CurrentLocalDate();
+            std::vector<std::wstring> navDates = dailyScheduler_.GetRecordedDates();
+            if (std::find(navDates.begin(), navDates.end(), today) == navDates.end()) {
+                navDates.insert(navDates.begin(), today);
+            }
+            const auto   it  = std::find(navDates.begin(), navDates.end(), selectedDailyDate_);
+            const size_t idx = (it != navDates.end()) ? static_cast<size_t>(it - navDates.begin()) : 0;
+            if (action == ui::DailyViewAction::PrevDate && idx + 1 < navDates.size()) {
+                selectedDailyDate_ = navDates[idx + 1];
+            } else if (action == ui::DailyViewAction::NextDate && idx > 0) {
+                selectedDailyDate_ = navDates[idx - 1];
+            }
+            RebuildDailyViewCache();
+            RefreshAllViews();
+            return;
+        }
+
+        case ui::DailyViewAction::SelectToday:
+            selectedDailyDate_ = schedule::DailyScheduler::CurrentLocalDate();
+            RebuildDailyViewCache();
+            RefreshAllViews();
+            return;
+
+        case ui::DailyViewAction::SelectSummaryDate:
+            if (!dateYmd.empty()) {
+                selectedDailyDate_ = dateYmd;
+                RebuildDailyViewCache();
+                RefreshAllViews();
+            }
+            return;
+
+        default:
+            return;
+    }
+}
+
+void AppController::OnDailyTaskAdded(const std::wstring& text) {
+    if (dailyScheduler_.AddScheduledTask(text) != 0) {
+        dailyScheduler_.RefreshForDate(
+            schedule::DailyScheduler::CurrentLocalDate(), todoStore_, false);
+        RebuildDailyViewCache();
+        RefreshAllViews();
+    }
 }
 
 void AppController::RebuildFilteredNotes() {
@@ -476,6 +652,7 @@ void AppController::OnNotesSearchChanged(const std::wstring& query) {
 void AppController::OnDesktopNotesAction(ui::DesktopNotesAction action, uint64_t itemId) {
     if (action == ui::DesktopNotesAction::ToggleItem) {
         if (todoStore_.ToggleTask(itemId)) {
+            SyncDailyStatusForTodo(itemId);
             RefreshAllViews();
         }
     } else if (action == ui::DesktopNotesAction::OpenDashboard) {
@@ -576,6 +753,13 @@ void AppController::OnDashboardAction(ui::DashboardAction action, uint64_t itemI
             config_.dashboardTab = model::DashboardTab::Tasks;
             changed              = true;
             break;
+        case ui::DashboardAction::SelectTabDaily:
+            dashboardWindow_.FlushNotesIfDirty();
+            config_.dashboardTab = model::DashboardTab::Daily;
+            CheckAndRunDailyRefresh(false);
+            RebuildDailyViewCache();
+            changed = true;
+            break;
         case ui::DashboardAction::SelectTabScratchpad:
             dashboardWindow_.FlushNotesIfDirty();
             config_.dashboardTab = model::DashboardTab::Scratchpad;
@@ -601,6 +785,7 @@ void AppController::OnDashboardAction(ui::DashboardAction action, uint64_t itemI
             return;
         case ui::DashboardAction::TodoToggleItem:
             if (todoStore_.ToggleTask(itemId)) {
+                SyncDailyStatusForTodo(itemId);
                 RefreshAllViews();
             }
             return;
@@ -754,6 +939,10 @@ void AppController::OnTrayCommand(UINT commandId) {
         OpenDashboard(model::DashboardTab::Tasks);
         return;
     }
+    if (out.openDaily) {
+        OpenDashboard(model::DashboardTab::Daily);
+        return;
+    }
     if (out.openScratchpad) {
         OpenDashboard(model::DashboardTab::Scratchpad);
         return;
@@ -794,6 +983,7 @@ void AppController::RequestGracefulExit() {
     desktopWidget_.Shutdown();
     dashboardWindow_.Shutdown();
     if (sentinelHwnd_ != nullptr && IsWindow(sentinelHwnd_)) {
+        KillTimer(sentinelHwnd_, kTimerDailyCheck);
         DestroyWindow(sentinelHwnd_);
         sentinelHwnd_ = nullptr;
     }
@@ -814,6 +1004,9 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
     taskbarCreatedMsg_ = RegisterWindowMessageW(constants::kTaskbarCreatedMsg);
 
     todoStore_.Load();
+    dailyScheduler_.Load();
+    CheckAndRunDailyRefresh(false);
+    RebuildDailyViewCache();
     notesStore_.Load();
     RebuildFilteredNotes();
 
@@ -822,6 +1015,7 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
         return 1;
     }
 
+    SetTimer(sentinelHwnd_, kTimerDailyCheck, kDailyCheckIntervalMs, nullptr);
     AddTrayIcon();
 
     desktopWidget_.Initialize(
@@ -841,7 +1035,11 @@ int AppController::Run(HINSTANCE instance, int /*showCmd*/) {
             OnNotesSave(pageId, title, body);
         },
         [this](const std::wstring& q) { OnNotesSearchChanged(q); },
-        [this](const std::wstring& txt) { OnDashboardScratchpadChanged(txt); });
+        [this](const std::wstring& txt) { OnDashboardScratchpadChanged(txt); },
+        [this](ui::DailyViewAction act, uint64_t id, const std::wstring& dt) {
+            OnDailyAction(act, id, dt);
+        },
+        [this](const std::wstring& txt) { OnDailyTaskAdded(txt); });
 
     RefreshAllViews();
 
@@ -895,6 +1093,29 @@ LRESULT AppController::HandleSentinelMessage(HWND hwnd, UINT msg, WPARAM wParam,
                 POINT pt{};
                 GetCursorPos(&pt);
                 ShowTrayContextMenu(pt.x, pt.y);
+            }
+            return 0;
+
+        case WM_TIMER:
+            if (wParam == kTimerDailyCheck) {
+                if (CheckAndRunDailyRefresh(false)) {
+                    RefreshAllViews();
+                }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+        case WM_POWERBROADCAST:
+            if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+                if (CheckAndRunDailyRefresh(false)) {
+                    RefreshAllViews();
+                }
+            }
+            return TRUE;
+
+        case WM_TIMECHANGE:
+            if (CheckAndRunDailyRefresh(false)) {
+                RefreshAllViews();
             }
             return 0;
 

@@ -16,7 +16,8 @@ enum class DashboardTab : uint32_t {
     Tasks      = 0,
     Settings   = 1, // Preserved as 1 for HKCU Registry backwards compatibility
     Notes      = 2,
-    Scratchpad = 3
+    Scratchpad = 3,
+    Daily      = 4
 };
 
 enum class WidgetThemeMode : uint32_t {

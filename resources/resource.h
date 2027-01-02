@@ -28,4 +28,5 @@
 #define IDM_RESET_WIDGET_POS 2004
 #define IDM_OPEN_NOTES       2005
 #define IDM_OPEN_SCRATCHPAD  2006
+#define IDM_OPEN_DAILY       2007
 #define IDM_EXIT             2099

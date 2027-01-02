@@ -74,6 +74,11 @@ int RunConfigTests() {
     ExpectTrue(ConfigManager::Sanitize(scratchpadTabCfg).dashboardTab == DashboardTab::Scratchpad,
                "Config_PreservesScratchpadTab");
 
+    UserConfiguration dailyTabCfg{};
+    dailyTabCfg.dashboardTab = DashboardTab::Daily;
+    ExpectTrue(ConfigManager::Sanitize(dailyTabCfg).dashboardTab == DashboardTab::Daily,
+               "Config_PreservesDailyTab");
+
     // Equals diff detection
     UserConfiguration a{};
     UserConfiguration b{};

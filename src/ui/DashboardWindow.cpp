@@ -105,7 +105,9 @@ bool DashboardWindow::Initialize(HINSTANCE                          instance,
                                  NotesWorkspaceView::ActionCallback onNotesAction,
                                  NotesWorkspaceView::SaveCallback   onNotesSave,
                                  NotesWorkspaceView::SearchCallback onNotesSearch,
-                                 ScratchpadView::ChangeCallback     onScratchpadChanged) {
+                                 ScratchpadView::ChangeCallback     onScratchpadChanged,
+                                 DailyScheduleView::ActionCallback  onDailyAction,
+                                 DailyScheduleView::AddTaskCallback onDailyAddTask) {
     instance_        = instance;
     onAction_        = std::move(onAction);
     onTodoAdd_       = std::move(onTodoAdd);
@@ -199,6 +201,8 @@ bool DashboardWindow::Initialize(HINSTANCE                          instance,
             }
         },
         std::move(onScratchpadChanged));
+
+    dailyView_.Initialize(hwnd_, instance, std::move(onDailyAction), std::move(onDailyAddTask));
     return true;
 }
 
@@ -210,6 +214,7 @@ void DashboardWindow::Shutdown() noexcept {
     notesView_.FlushIfDirty();
     notesView_.Shutdown();
     scratchpadView_.Shutdown();
+    dailyView_.Shutdown();
     if (editHwnd_ != nullptr && IsWindow(editHwnd_) && origEditProc_ != nullptr) {
         SetWindowLongPtrW(editHwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origEditProc_));
         origEditProc_ = nullptr;
@@ -273,6 +278,8 @@ bool DashboardWindow::Show(const DashboardViewModel& viewModel,
     SetForegroundWindow(hwnd_);
     if (viewModel_.config.dashboardTab == model::DashboardTab::Tasks && editHwnd_ != nullptr) {
         SetFocus(editHwnd_);
+    } else if (viewModel_.config.dashboardTab == model::DashboardTab::Daily) {
+        dailyView_.FocusInput();
     } else if (viewModel_.config.dashboardTab == model::DashboardTab::Notes) {
         notesView_.FocusBody();
     } else if (viewModel_.config.dashboardTab == model::DashboardTab::Scratchpad) {
@@ -299,6 +306,7 @@ void DashboardWindow::Hide() noexcept {
     notesView_.UpdateView(
         viewModel_.notes, layout_.sidebarNotesBounds, layout_.notesBounds, false, false);
     scratchpadView_.UpdateView(viewModel_.scratchpad, layout_.notesBounds, false);
+    dailyView_.UpdateView(viewModel_.daily, layout_.notesBounds, false);
     if (hwnd_ != nullptr && IsWindow(hwnd_)) {
         ShowWindow(hwnd_, SW_HIDE);
     }
@@ -369,6 +377,8 @@ void DashboardWindow::UpdateState(const DashboardViewModel& viewModel) {
     SyncEditControlVisibility();
     if (tabChanged && viewModel_.config.dashboardTab == model::DashboardTab::Scratchpad) {
         scratchpadView_.FocusBody();
+    } else if (tabChanged && viewModel_.config.dashboardTab == model::DashboardTab::Daily) {
+        dailyView_.FocusInput();
     }
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -487,6 +497,9 @@ DashboardLayout DashboardWindow::ComputeLayout(int                 width,
 
     const int navBtnH       = ScaleByDpi(30, dpi);
     layout.tabTasksBtn      = {sLeft, sy, sRight, sy + navBtnH};
+    sy += navBtnH + sGap;
+
+    layout.tabDailyBtn      = {sLeft, sy, sRight, sy + navBtnH};
     sy += navBtnH + sGap;
 
     layout.tabScratchpadBtn = {sLeft, sy, sRight, sy + navBtnH};
@@ -763,6 +776,7 @@ DashboardHitResult DashboardWindow::HitTest(int                                 
                                             const DashboardLayout&                    layout,
                                             const std::vector<DashboardTodoRowRects>& todoRows) noexcept {
     if (PointInRect(x, y, layout.tabTasksBtn)) return {DashboardAction::SelectTabTasks, 0};
+    if (PointInRect(x, y, layout.tabDailyBtn)) return {DashboardAction::SelectTabDaily, 0};
     if (PointInRect(x, y, layout.tabScratchpadBtn)) return {DashboardAction::SelectTabScratchpad, 0};
     if (PointInRect(x, y, layout.tabNotesBtn)) return {DashboardAction::SelectTabNotes, 0};
     if (PointInRect(x, y, layout.newNoteBtn)) return {DashboardAction::NotesNewPage, 0};
@@ -770,7 +784,8 @@ DashboardHitResult DashboardWindow::HitTest(int                                 
     if (PointInRect(x, y, layout.exitBtn)) return {DashboardAction::Exit, 0};
 
     if (activeTab == model::DashboardTab::Notes ||
-        activeTab == model::DashboardTab::Scratchpad) {
+        activeTab == model::DashboardTab::Scratchpad ||
+        activeTab == model::DashboardTab::Daily) {
         return {};
     }
 
@@ -1027,6 +1042,10 @@ void DashboardWindow::SyncEditControlVisibility() {
     const bool showScratchpadEditor =
         (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Scratchpad);
     scratchpadView_.UpdateView(viewModel_.scratchpad, layout_.notesBounds, showScratchpadEditor);
+
+    const bool showDailyView =
+        (visible_ && viewModel_.config.dashboardTab == model::DashboardTab::Daily);
+    dailyView_.UpdateView(viewModel_.daily, layout_.notesBounds, showDailyView);
 }
 
 void DashboardWindow::CommitTodoInput() {
@@ -1146,7 +1165,16 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
             }
         }
     }
+    size_t activeDailyCount = 0;
+    if (viewModel.daily.scheduledTasks != nullptr) {
+        for (const auto& dt : *viewModel.daily.scheduledTasks) {
+            if (dt.enabled) {
+                ++activeDailyCount;
+            }
+        }
+    }
     const std::wstring tasksTabLabel = L"Tasks (" + std::to_wstring(pendingCount) + L")";
+    const std::wstring dailyTabLabel = L"Daily (" + std::to_wstring(activeDailyCount) + L")";
     const std::wstring notesTabLabel =
         L"Notes (" + std::to_wstring(viewModel.totalNotesCount) + L")";
 
@@ -1154,6 +1182,11 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
             tasksTabLabel.c_str(),
             viewModel.config.dashboardTab == model::DashboardTab::Tasks,
             DashboardAction::SelectTabTasks);
+
+    drawBtn(layout.tabDailyBtn,
+            dailyTabLabel.c_str(),
+            viewModel.config.dashboardTab == model::DashboardTab::Daily,
+            DashboardAction::SelectTabDaily);
 
     drawBtn(layout.tabScratchpadBtn,
             L"Scratchpad",
@@ -1192,6 +1225,11 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
         spVm.systemTheme         = viewModel.systemTheme;
         spVm.dpiScale            = dpi;
         scratchpadView_.PaintToDc(memDc, layout.notesBounds, true, spVm);
+    } else if (viewModel.config.dashboardTab == model::DashboardTab::Daily) {
+        DailyScheduleViewModel dVm = viewModel.daily;
+        dVm.systemTheme            = viewModel.systemTheme;
+        dVm.dpiScale               = dpi;
+        dailyView_.PaintToDc(memDc, layout.notesBounds, true, dVm);
     } else if (viewModel.config.dashboardTab == model::DashboardTab::Tasks) {
         // Content header + right-aligned Clear Done button
         SelectObject(memDc, titleFont_);
@@ -1273,9 +1311,20 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
                                      checkHovered ? pal.accent : pal.textSecondary);
                 }
 
+                RECT txtRc = row.textRect;
+                if (itemPtr->dailyScheduleId != 0) {
+                    const int badgeW  = ScaleByDpi(13, dpi);
+                    RECT      badgeRc = {txtRc.left,
+                                         txtRc.top,
+                                         std::min<int>(txtRc.right, txtRc.left + badgeW),
+                                         txtRc.top + ScaleByDpi(18, dpi)};
+                    SelectObject(memDc, labelFont_);
+                    SetTextColor(memDc, itemPtr->completed ? pal.textSecondary : pal.accent);
+                    DrawTextW(memDc, L"\x21BB", -1, &badgeRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    txtRc.left = std::min<int>(txtRc.right, txtRc.left + badgeW + ScaleByDpi(2, dpi));
+                }
                 SelectObject(memDc, itemPtr->completed ? strikeFont_ : smallFont_);
                 SetTextColor(memDc, itemPtr->completed ? pal.textSecondary : pal.textPrimary);
-                RECT txtRc = row.textRect;
                 DrawTextW(memDc,
                           itemPtr->text.c_str(),
                           -1,
@@ -1464,6 +1513,7 @@ void DashboardWindow::EndActiveScrollbarDrag() noexcept {
         wasDragging = true;
     }
     notesView_.HandleCaptureLost();
+    dailyView_.HandleCaptureLost();
     if (wasDragging) {
         if (hwnd_ != nullptr && GetCapture() == hwnd_) {
             ReleaseCapture();
@@ -1654,7 +1704,8 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 return 0;
             }
             if (notesView_.HandleCommand(wParam, lParam) ||
-                scratchpadView_.HandleCommand(wParam, lParam)) {
+                scratchpadView_.HandleCommand(wParam, lParam) ||
+                dailyView_.HandleCommand(wParam, lParam)) {
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1693,7 +1744,7 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 }
                 return 0;
             }
-            if (notesView_.HandleTimer(wParam)) {
+            if (notesView_.HandleTimer(wParam) || dailyView_.HandleTimer(wParam)) {
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1703,7 +1754,8 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             auto*  editCtrl = reinterpret_cast<HWND>(lParam);
             HBRUSH notesBr  = nullptr;
             if (notesView_.HandleCtlColorEdit(dc, editCtrl, notesBr) ||
-                scratchpadView_.HandleCtlColorEdit(dc, editCtrl, notesBr)) {
+                scratchpadView_.HandleCtlColorEdit(dc, editCtrl, notesBr) ||
+                dailyView_.HandleCtlColorEdit(dc, editCtrl, notesBr)) {
                 return reinterpret_cast<LRESULT>(notesBr);
             }
             const DashboardPalette pal = GetPaletteForTheme(viewModel_.systemTheme);
@@ -1739,6 +1791,11 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             paintVm.scratchpad.hasContent        = scratchpadView_.HasContent();
             paintVm.scratchpad.stats             = scratchpadView_.LiveStats();
             paintVm.scratchpad.hovered           = scratchpadView_.Hovered();
+            paintVm.daily.inputLines             = dailyView_.InputLines();
+            paintVm.daily.listScroll             = dailyView_.ListScroll();
+            paintVm.daily.scrollbarHovered       = dailyView_.ScrollbarHovered();
+            paintVm.daily.scrollbarDragging      = dailyView_.ScrollbarDragging();
+            paintVm.daily.hovered                = dailyView_.Hovered();
             PaintToDc(dc, rc.right - rc.left, rc.bottom - rc.top, paintVm);
             EndPaint(hwnd, &ps);
             return 0;
@@ -1750,6 +1807,10 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
 
             // Merged Pages scrollbar in the unified sidebar is draggable on any tab
             if (notesView_.HandleLButtonDown(x, y)) {
+                return 0;
+            }
+            if (viewModel_.config.dashboardTab == model::DashboardTab::Daily &&
+                dailyView_.HandleLButtonDown(x, y)) {
                 return 0;
             }
             if (viewModel_.config.dashboardTab == model::DashboardTab::Tasks) {
@@ -1808,6 +1869,10 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 notesView_.HandleMouseMove(x, y, wParam);
                 return 0;
             }
+            if (dailyView_.ScrollbarDragging()) {
+                dailyView_.HandleMouseMove(x, y, wParam);
+                return 0;
+            }
 
             if (!trackingMouse_) {
                 TRACKMOUSEEVENT tme{};
@@ -1820,6 +1885,7 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             UpdateHover(x, y);
             notesView_.HandleMouseMove(x, y, wParam);
             scratchpadView_.HandleMouseMove(x, y);
+            dailyView_.HandleMouseMove(x, y, wParam);
             return 0;
         }
 
@@ -1830,6 +1896,7 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             }
             notesView_.HandleMouseLeave();
             scratchpadView_.HandleMouseLeave();
+            dailyView_.HandleMouseLeave();
             return 0;
 
         case WM_MOUSEWHEEL: {
@@ -1839,6 +1906,10 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                          static_cast<short>(HIWORD(lParam))};
                 ScreenToClient(hwnd, &pt);
                 if (notesView_.HandleMouseWheel(pt.x, pt.y, rawDelta)) {
+                    return 0;
+                }
+                if (viewModel_.config.dashboardTab == model::DashboardTab::Daily) {
+                    dailyView_.HandleMouseWheel(pt.x, pt.y, rawDelta);
                     return 0;
                 }
                 if (viewModel_.config.dashboardTab == model::DashboardTab::Notes ||
@@ -1863,6 +1934,10 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 notesView_.HandleLButtonUp(x, y);
                 return 0;
             }
+            if (dailyView_.ScrollbarDragging()) {
+                dailyView_.HandleLButtonUp(x, y);
+                return 0;
+            }
 
             const DashboardHitResult hit =
                 HitTest(x, y, viewModel_.config.dashboardTab, layout_, todoRows_);
@@ -1872,7 +1947,9 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                        hit.action != DashboardAction::TodoHoverRow && onAction_) {
                 onAction_(hit.action, hit.itemId);
             } else if (!notesView_.HandleLButtonUp(x, y)) {
-                scratchpadView_.HandleLButtonUp(x, y);
+                if (!scratchpadView_.HandleLButtonUp(x, y)) {
+                    dailyView_.HandleLButtonUp(x, y);
+                }
             }
             return 0;
         }

@@ -4,6 +4,7 @@
 #include "tasknotes/core/Constants.h"
 #include "tasknotes/model/Types.h"
 #include "tasknotes/notes/NotesStore.h"
+#include "tasknotes/schedule/DailyScheduler.h"
 #include "tasknotes/todo/TodoStore.h"
 #include "tasknotes/ui/DashboardWindow.h"
 #include "tasknotes/ui/DesktopNotesWidget.h"
@@ -17,6 +18,7 @@ namespace tasknotes::app {
 struct CommandOutcome {
     bool configChanged   = false;
     bool openDashboard   = false;
+    bool openDaily       = false;
     bool openScratchpad  = false;
     bool openNotes       = false;
     bool openSettings    = false;
@@ -69,6 +71,11 @@ private:
     void OnNotesAction(ui::NotesAction action, uint64_t pageId);
     void OnNotesSave(uint64_t pageId, const std::wstring& title, const std::wstring& body);
     void OnNotesSearchChanged(const std::wstring& query);
+    void OnDailyAction(ui::DailyViewAction action, uint64_t itemId, const std::wstring& dateYmd);
+    void OnDailyTaskAdded(const std::wstring& text);
+    bool CheckAndRunDailyRefresh(bool forceResetAll = false);
+    void SyncDailyStatusForTodo(uint64_t todoId);
+    void RebuildDailyViewCache();
     void RebuildFilteredNotes();
     void EnsureActiveNoteLoaded(bool focusTitle = false);
     void OnTrayCommand(UINT commandId);
@@ -97,9 +104,18 @@ private:
     model::UserConfiguration lastSavedConfig_{};
     model::SystemTheme       systemTheme_ = model::SystemTheme::Dark;
 
-    config::ConfigManager            configManager_;
-    todo::TodoStore                  todoStore_{};
-    notes::NotesStore                notesStore_{};
+    config::ConfigManager                   configManager_;
+    todo::TodoStore                         todoStore_{};
+    schedule::DailyScheduler                dailyScheduler_{};
+    std::wstring                            lastDailyCheckDate_{};
+    ui::DailySubView                        dailySubView_ = ui::DailySubView::Scheduled;
+    std::wstring                            selectedDailyDate_{};
+    std::vector<schedule::DailyTaskStats>   dailyTaskStats_{};
+    std::vector<schedule::DailyTaskRecord>  selectedDailyRecords_{};
+    std::vector<schedule::DailyDaySummary>  recentDailySummaries_{};
+    bool                                    dailyCanGoPrev_ = false;
+    bool                                    dailyCanGoNext_ = false;
+    notes::NotesStore                       notesStore_{};
     std::wstring                     notesSearchQuery_{};
     std::vector<notes::NotePageMeta> filteredNotes_{};
     ui::WidgetViewMode               widgetViewMode_    = ui::WidgetViewMode::Tasks;

@@ -1332,10 +1332,21 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
                                    isCheckHovered ? pal.accent : pal.textSecondary);
                 }
 
-                // Wrapped note text
+                // Wrapped note text (with subtle recurring indicator for daily scheduled tasks)
+                RECT txtRc = row.textRect;
+                if (itemPtr->dailyScheduleId != 0) {
+                    const int badgeW  = ScaleByDpi(13, dpi);
+                    RECT      badgeRc = {txtRc.left,
+                                         txtRc.top,
+                                         std::min<int>(txtRc.right, txtRc.left + badgeW),
+                                         txtRc.top + ScaleByDpi(17, dpi)};
+                    SelectObject(memDc, smallFont_);
+                    SetTextColor(memDc, itemPtr->completed ? pal.textSecondary : pal.accent);
+                    DrawTextW(memDc, L"\x21BB", -1, &badgeRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    txtRc.left = std::min<int>(txtRc.right, txtRc.left + badgeW + ScaleByDpi(2, dpi));
+                }
                 SelectObject(memDc, itemPtr->completed ? strikeFont_ : itemFont_);
                 SetTextColor(memDc, itemPtr->completed ? pal.textSecondary : pal.textPrimary);
-                RECT txtRc = row.textRect;
                 DrawTextW(memDc,
                           itemPtr->text.c_str(),
                           -1,

@@ -86,9 +86,10 @@ int RunDashboardTests() {
                    tasksMultiLayout.todoInputBox.bottom == tasksLayout.todoInputBox.bottom &&
                    tasksMultiLayout.todoListRect.bottom < tasksLayout.todoListRect.bottom,
                "Dashboard_MultiLineInputGrowsUpwardFromBottom");
-    ExpectTrue(tasksLayout.tabScratchpadBtn.top > tasksLayout.tabTasksBtn.bottom &&
+    ExpectTrue(tasksLayout.tabDailyBtn.top > tasksLayout.tabTasksBtn.bottom &&
+                   tasksLayout.tabScratchpadBtn.top > tasksLayout.tabDailyBtn.bottom &&
                    tasksLayout.tabNotesBtn.top > tasksLayout.tabScratchpadBtn.bottom,
-               "Dashboard_ScratchpadTabBetweenTasksAndNotes");
+               "Dashboard_DailyAndScratchpadTabsBetweenTasksAndNotes");
     ExpectTrue(tasksLayout.newNoteBtn.left > tasksLayout.tabNotesBtn.right &&
                    tasksLayout.newNoteBtn.top == tasksLayout.tabNotesBtn.top,
                "Dashboard_InlinePlusButtonBesideNotesTab");
@@ -100,6 +101,12 @@ int RunDashboardTests() {
                "Dashboard_ClearDoneInTasksHeaderRow");
     ExpectTrue(tasksLayout.tabSettingsBtn.bottom < tasksLayout.exitBtn.top,
                "Dashboard_SettingsPinnedAboveExit");
+
+    const int dailyTabCx = (tasksLayout.tabDailyBtn.left + tasksLayout.tabDailyBtn.right) / 2;
+    const int dailyTabCy = (tasksLayout.tabDailyBtn.top + tasksLayout.tabDailyBtn.bottom) / 2;
+    ExpectTrue(DashboardWindow::HitTest(dailyTabCx, dailyTabCy, DashboardTab::Tasks, tasksLayout).action ==
+                   DashboardAction::SelectTabDaily,
+               "Dashboard_HitTestSelectDailyTab");
 
     const int spTabCx = (tasksLayout.tabScratchpadBtn.left + tasksLayout.tabScratchpadBtn.right) / 2;
     const int spTabCy = (tasksLayout.tabScratchpadBtn.top + tasksLayout.tabScratchpadBtn.bottom) / 2;
@@ -206,6 +213,15 @@ int RunDashboardTests() {
     DibSurface scratchpadSurf(780, 540);
     ExpectTrue(dash.PaintToDc(scratchpadSurf.dc, 780, 540, vm),
                "Dashboard_PaintScratchpadTabSucceeds");
+
+    std::vector<tasknotes::schedule::DailyScheduledTask> sampleDaily = {
+        {1, L"Morning standup prep", true, L"2027-01-02"},
+    };
+    vm.config.dashboardTab  = DashboardTab::Daily;
+    vm.daily.scheduledTasks = &sampleDaily;
+    vm.daily.todayYmd       = L"2027-01-02";
+    DibSurface dailySurf(780, 540);
+    ExpectTrue(dash.PaintToDc(dailySurf.dc, 780, 540, vm), "Dashboard_PaintDailyTabSucceeds");
 
     vm.config.dashboardTab = DashboardTab::Settings;
     DibSurface settingsSurf(780, 540);
