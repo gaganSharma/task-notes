@@ -26,6 +26,7 @@ cl /nologo /std:c++17 /O2 /MT /EHsc /W4 ^
     src\config\ConfigManager.cpp ^
     src\notes\MarkdownParser.cpp ^
     src\notes\NotesStore.cpp ^
+    src\schedule\DailyScheduler.cpp ^
     src\todo\TodoStore.cpp ^
     src\ui\DesktopNotesWidget.cpp ^
     src\ui\NotesEditorControl.cpp ^

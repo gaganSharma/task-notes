@@ -1,6 +1,7 @@
 #include <iostream>
 
 int RunTodoTests();
+int RunDailySchedulerTests();
 int RunConfigTests();
 int RunDesktopNotesTests();
 int RunDashboardTests();
@@ -14,6 +15,7 @@ int RunScrollTests();
 int main() {
     int failures = 0;
     failures += RunTodoTests();
+    failures += RunDailySchedulerTests();
     failures += RunConfigTests();
     failures += RunDesktopNotesTests();
     failures += RunDashboardTests();
