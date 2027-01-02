@@ -98,5 +98,37 @@ int RunTodoTests() {
     ExpectTrue(GetFileAttributesW(migratedFile.path.c_str()) != INVALID_FILE_ATTRIBUTES,
                "Todo_MigrationPersistsNewFile");
 
+    // Daily scheduled task upsert, idempotent refresh without duplicates, 4-column TSV round-trip & unlink
+    TempFileGuard dailyFile{MakeTempPath(L"daily")};
+    TodoStore     dailyStore(dailyFile.path, L"");
+    const uint64_t dId1 = dailyStore.UpsertDailyTask(42, L"Morning standup\r\nCheck metrics", true);
+    ExpectTrue(dId1 != 0 && dailyStore.FindByDailyScheduleId(42) != nullptr &&
+                   dailyStore.FindByDailyScheduleId(42)->text == L"Morning standup\nCheck metrics" &&
+                   !dailyStore.FindByDailyScheduleId(42)->completed,
+               "Todo_UpsertDailyTaskInsertsLinkedItem");
+
+    ExpectTrue(dailyStore.ToggleTask(dId1) && dailyStore.FindById(dId1)->completed,
+               "Todo_ToggleDailyLinkedTaskMarksComplete");
+
+    // Next-day refresh updates same item in-place (no duplicate!) and resets completed -> false
+    const uint64_t dId2 = dailyStore.UpsertDailyTask(42, L"Morning standup", true);
+    ExpectTrue(dId2 == dId1 && dailyStore.Items().size() == 1 &&
+                   !dailyStore.FindById(dId1)->completed &&
+                   dailyStore.FindById(dId1)->text == L"Morning standup",
+               "Todo_UpsertDailyTaskResetsWithoutDuplicating");
+
+    // Disk persistence preserves 4th column dailyScheduleId alongside legacy 3-column items
+    dailyStore.AddTask(L"One-off task");
+    TodoStore dailyReloaded(dailyFile.path, L"");
+    ExpectTrue(dailyReloaded.Load() && dailyReloaded.Items().size() == 2 &&
+                   dailyReloaded.FindByDailyScheduleId(42) != nullptr &&
+                   dailyReloaded.FindByDailyScheduleId(42)->id == dId1,
+               "Todo_ReloadPreservesDailyScheduleId");
+
+    ExpectTrue(dailyReloaded.UnlinkDailyScheduleId(42) &&
+                   dailyReloaded.FindByDailyScheduleId(42) == nullptr &&
+                   dailyReloaded.Items().size() == 2,
+               "Todo_UnlinkDailyScheduleIdPreservesChecklistItem");
+
     return gTodoFailures;
 }

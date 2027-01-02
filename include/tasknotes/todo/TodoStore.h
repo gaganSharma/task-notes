@@ -7,9 +7,10 @@
 namespace tasknotes::todo {
 
 struct TodoItem {
-    uint64_t     id        = 0;
+    uint64_t     id              = 0;
     std::wstring text;
-    bool         completed = false;
+    bool         completed       = false;
+    uint64_t     dailyScheduleId = 0; // Non-zero when managed by Auto Daily Scheduler
 };
 
 // Zero-dependency persistent To-Do checklist store.
@@ -31,6 +32,15 @@ public:
     // Returns the newly assigned task ID, or 0 if text was empty/whitespace-only.
     uint64_t AddTask(const std::wstring& rawText);
 
+    // Inserts or refreshes a recurring daily task linked by scheduleId without creating duplicates.
+    // Returns the task's ID, or 0 if rawText is empty.
+    uint64_t UpsertDailyTask(uint64_t            scheduleId,
+                             const std::wstring& rawText,
+                             bool                resetToUncompleted = true);
+
+    // Detaches any checklist item linked to scheduleId (preserving the item as a normal task).
+    bool UnlinkDailyScheduleId(uint64_t scheduleId);
+
     // Toggles completed state of the task with the given ID and saves.
     bool ToggleTask(uint64_t id);
 
@@ -41,6 +51,8 @@ public:
     size_t ClearCompleted();
 
     const std::vector<TodoItem>& Items() const noexcept;
+    const TodoItem*              FindById(uint64_t id) const noexcept;
+    const TodoItem*              FindByDailyScheduleId(uint64_t scheduleId) const noexcept;
     size_t                       PendingCount() const noexcept;
     size_t                       CompletedCount() const noexcept;
 

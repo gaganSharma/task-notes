@@ -163,7 +163,11 @@ std::string TodoStore::Serialize(const std::vector<TodoItem>& items) {
     std::ostringstream oss;
     for (const auto& item : items) {
         oss << item.id << '\t' << (item.completed ? '1' : '0') << '\t'
-            << EscapeField(WideToUtf8(item.text)) << '\n';
+            << EscapeField(WideToUtf8(item.text));
+        if (item.dailyScheduleId != 0) {
+            oss << '\t' << item.dailyScheduleId;
+        }
+        oss << '\n';
     }
     return oss.str();
 }
@@ -203,8 +207,20 @@ std::vector<TodoItem> TodoStore::Deserialize(const std::string& content) {
 
         const std::string doneStr = line.substr(tab1 + 1, tab2 - tab1 - 1);
         item.completed            = (doneStr == "1");
-        item.text =
-            NormalizeLineEndings(TrimWhitespace(Utf8ToWide(UnescapeField(line.substr(tab2 + 1)))));
+        const size_t tab3         = line.find('\t', tab2 + 1);
+        if (tab3 == std::string::npos) {
+            item.text = NormalizeLineEndings(
+                TrimWhitespace(Utf8ToWide(UnescapeField(line.substr(tab2 + 1)))));
+            item.dailyScheduleId = 0;
+        } else {
+            item.text = NormalizeLineEndings(TrimWhitespace(
+                Utf8ToWide(UnescapeField(line.substr(tab2 + 1, tab3 - tab2 - 1)))));
+            try {
+                item.dailyScheduleId = std::stoull(line.substr(tab3 + 1));
+            } catch (...) {
+                item.dailyScheduleId = 0;
+            }
+        }
 
         if (!item.text.empty()) {
             result.push_back(std::move(item));
@@ -309,13 +325,68 @@ uint64_t TodoStore::AddTask(const std::wstring& rawText) {
     }
 
     TodoItem item{};
-    item.id        = nextId_++;
-    item.text      = trimmed;
-    item.completed = false;
+    item.id              = nextId_++;
+    item.text            = trimmed;
+    item.completed       = false;
+    item.dailyScheduleId = 0;
 
     items_.insert(items_.begin(), std::move(item));
     Save();
     return items_.front().id;
+}
+
+uint64_t TodoStore::UpsertDailyTask(uint64_t            scheduleId,
+                                    const std::wstring& rawText,
+                                    bool                resetToUncompleted) {
+    if (scheduleId == 0) {
+        return AddTask(rawText);
+    }
+    const std::wstring trimmed = NormalizeLineEndings(TrimWhitespace(rawText));
+    if (trimmed.empty()) {
+        return 0;
+    }
+
+    const auto it = std::find_if(items_.begin(), items_.end(), [scheduleId](const TodoItem& item) {
+        return item.dailyScheduleId == scheduleId;
+    });
+    if (it != items_.end()) {
+        TodoItem updated = std::move(*it);
+        items_.erase(it);
+        updated.text = trimmed;
+        if (resetToUncompleted) {
+            updated.completed = false;
+        }
+        items_.insert(items_.begin(), std::move(updated));
+        Save();
+        return items_.front().id;
+    }
+
+    TodoItem item{};
+    item.id              = nextId_++;
+    item.text            = trimmed;
+    item.completed       = false;
+    item.dailyScheduleId = scheduleId;
+
+    items_.insert(items_.begin(), std::move(item));
+    Save();
+    return items_.front().id;
+}
+
+bool TodoStore::UnlinkDailyScheduleId(uint64_t scheduleId) {
+    if (scheduleId == 0) {
+        return false;
+    }
+    bool changed = false;
+    for (auto& item : items_) {
+        if (item.dailyScheduleId == scheduleId) {
+            item.dailyScheduleId = 0;
+            changed              = true;
+        }
+    }
+    if (changed) {
+        Save();
+    }
+    return changed;
 }
 
 bool TodoStore::ToggleTask(uint64_t id) {
@@ -355,6 +426,27 @@ size_t TodoStore::ClearCompleted() {
 
 const std::vector<TodoItem>& TodoStore::Items() const noexcept {
     return items_;
+}
+
+const TodoItem* TodoStore::FindById(uint64_t id) const noexcept {
+    for (const auto& item : items_) {
+        if (item.id == id) {
+            return &item;
+        }
+    }
+    return nullptr;
+}
+
+const TodoItem* TodoStore::FindByDailyScheduleId(uint64_t scheduleId) const noexcept {
+    if (scheduleId == 0) {
+        return nullptr;
+    }
+    for (const auto& item : items_) {
+        if (item.dailyScheduleId == scheduleId) {
+            return &item;
+        }
+    }
+    return nullptr;
 }
 
 size_t TodoStore::PendingCount() const noexcept {
