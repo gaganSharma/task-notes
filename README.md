@@ -1,6 +1,6 @@
 # TaskNotes
 
-![Version](https://img.shields.io/badge/Version-v1.5.0-purple)
+![Version](https://img.shields.io/badge/Version-v1.6.1-purple)
 ![Language](https://img.shields.io/badge/C%2B%2B-17-blue?logo=cplusplus)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?logo=windows)
 ![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-Zero-brightgreen)
@@ -29,7 +29,7 @@ A lightweight, zero-dependency native **C++17 Win32** Windows 11-themed permanen
 ## Quick Start
 
 ```powershell
-# Versioned SemVer auto-build into build/v1.5.0/ + run unit tests
+# Versioned SemVer auto-build into build/v1.6.1/ + run unit tests
 powershell -ExecutionPolicy Bypass -File scripts\build_release.ps1 -RunTests
 
 # Launch the latest built version listed in package.json
