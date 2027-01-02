@@ -19,6 +19,7 @@ add_library(tasknotes_core STATIC
     src/schedule/DailyScheduler.cpp
     src/todo/TodoStore.cpp
     src/ui/DesktopNotesWidget.cpp
+    src/ui/DailyScheduleView.cpp
     src/ui/NotesEditorControl.cpp
     src/ui/NotesWorkspaceView.cpp
     src/ui/ScratchpadView.cpp
@@ -85,6 +86,7 @@ if(BUILD_TESTING)
         tests/test_main.cpp
         tests/test_todo.cpp
         tests/test_daily_scheduler.cpp
+        tests/test_daily_view.cpp
         tests/test_markdown.cpp
         tests/test_notes_store.cpp
         tests/test_notes_view.cpp

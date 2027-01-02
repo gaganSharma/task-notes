@@ -29,6 +29,7 @@ cl /nologo /std:c++17 /O2 /MT /EHsc /W4 ^
     src\schedule\DailyScheduler.cpp ^
     src\todo\TodoStore.cpp ^
     src\ui\DesktopNotesWidget.cpp ^
+    src\ui\DailyScheduleView.cpp ^
     src\ui\NotesEditorControl.cpp ^
     src\ui\NotesWorkspaceView.cpp ^
     src\ui\ScratchpadView.cpp ^

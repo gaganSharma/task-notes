@@ -2,6 +2,7 @@
 
 int RunTodoTests();
 int RunDailySchedulerTests();
+int RunDailyViewTests();
 int RunConfigTests();
 int RunDesktopNotesTests();
 int RunDashboardTests();
@@ -16,6 +17,7 @@ int main() {
     int failures = 0;
     failures += RunTodoTests();
     failures += RunDailySchedulerTests();
+    failures += RunDailyViewTests();
     failures += RunConfigTests();
     failures += RunDesktopNotesTests();
     failures += RunDashboardTests();
