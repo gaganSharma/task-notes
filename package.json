@@ -1,7 +1,7 @@
 {
   "name": "task-notes",
   "displayName": "TaskNotes",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "Zero-dependency native C++17 Win32 Windows 11-themed permanent Homescreen Tasks & Notes widget with standalone Sidebar Dashboard, live two-way sync, and System Tray control.",
   "author": "Gagan Sharma",
   "copyright": "Copyright (C) 2026 Gagan Sharma",
@@ -30,6 +30,8 @@
     "storage": {
       "registryKey": "HKCU\\Software\\TaskNotes",
       "todoFile": "%LOCALAPPDATA%\\TaskNotes\\todos.tsv",
+      "dailyScheduleFile": "%LOCALAPPDATA%\\TaskNotes\\daily_schedule.tsv",
+      "dailyHistoryFile": "%LOCALAPPDATA%\\TaskNotes\\daily_history.tsv",
       "notesDirectory": "%LOCALAPPDATA%\\TaskNotes\\notes\\",
       "legacyImportFile": "%LOCALAPPDATA%\\NetSpeedTaskbar\\todos.tsv",
       "startupRegistration": "none (user-managed via shell:startup or Task Scheduler)"
@@ -39,21 +41,25 @@
       "Configurable Desktop Layer (behind windows) or Always on Top mode",
       "Locked (static) vs. Unlocked (draggable) placement with multi-monitor clamping and Reset Position",
       "Windows 11 Auto / Dark / Light themes, configurable opacity (75/85/95/100%), and Compact/Medium/Large sizes",
-      "Wrapped multi-line task rows (with Shift+Enter newline support) with direct interactive checkboxes, collapsible bottom inline New Task input, Pending Only / Show Completed filter, and an icon-only Right Quick-Access Sidebar (New Task, New Note, in-place Tasks <-> Scratchpad toggle, and Clear)",
-      "Standalone resizable Sidebar Dashboard (Tasks checklist, pageless temporary Scratchpad, multi-page Notepad editor, and scrollable Settings tab)",
+      "Wrapped multi-line task rows (with Shift+Enter newline support) with direct checkbox-only completion, subtle recurring task indicator, collapsible bottom inline New Task input, Pending Only / Show Completed filter, and an icon-only Right Quick-Access Sidebar (New Task, New Note, in-place Tasks <-> Scratchpad toggle, and Clear)",
+      "Auto Daily Scheduler module that automatically refreshes designated recurring tasks into the Tasks checklist each calendar day (on launch, at midnight via background timer, and on wake from sleep or clock change) without duplicating items",
+      "Persistent daily completion history (%LOCALAPPDATA%\\TaskNotes\\daily_schedule.tsv + daily_history.tsv) tracking per-day Completed / Uncompleted status live as tasks are checked/unchecked, with a dedicated Daily Scheduler view (Scheduled manager, History date navigator, and 7-day consistency strip)",
+      "Standalone resizable Sidebar Dashboard (Tasks checklist, Daily Scheduler, pageless temporary Scratchpad, multi-page Notepad editor, and scrollable Settings tab)",
       "Multi-page Markdown Notepad editor powered by native RichEdit (msftedit.dll) with live formatting, Ctrl+B/I/E/1-3 shortcuts, automatic Primary Heading (H1) title scraping, multi-level Undo/Redo, debounced auto-save, Ctrl+S manual save, pinning, search, and soft-trash Undo Delete",
       "Atomic per-page UTF-8 file persistence (%LOCALAPPDATA%\\TaskNotes\\notes\\page_<id>.txt + index.tsv) with orphan recovery",
-      "System Tray icon with quick Tasks Dashboard, Notes (Notepad), Homescreen Widget, Settings, and Exit controls",
+      "System Tray icon with quick Tasks Dashboard, Daily Scheduler, Scratchpad, Notes (Notepad), Homescreen Widget, Settings, and Exit controls",
       "Automatic one-time task migration from legacy NetSpeedTaskbar v1.6.0 todos.tsv"
     ],
     "modules": [
       "AppController",
       "ConfigManager",
       "TodoStore",
+      "DailyScheduler",
       "MarkdownParser",
       "NotesStore",
       "DesktopNotesWidget",
       "DashboardWindow",
+      "DailyScheduleView",
       "NotesEditorControl",
       "NotesWorkspaceView",
       "ScratchpadView",
@@ -61,8 +67,8 @@
     ]
   },
   "testing": {
-    "suites": 10,
-    "assertions": 282,
+    "suites": 12,
+    "assertions": 334,
     "runner": "tasknotes_tests.exe"
   },
   "versioning": {
