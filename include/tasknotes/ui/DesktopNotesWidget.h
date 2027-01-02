@@ -267,6 +267,7 @@ private:
     HFONT                            strikeFont_     = nullptr;
     HFONT                            smallFont_      = nullptr;
     HFONT                            buttonFont_     = nullptr;
+    HFONT                            iconFont_       = nullptr;
 };
 
 } // namespace tasknotes::ui

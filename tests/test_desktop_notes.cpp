@@ -128,11 +128,17 @@ int RunDesktopNotesTests() {
                    DesktopNotesAction::OpenDashboard,
                "DesktopNotes_HitTestOpenDashboard");
 
-    const int rowCx = (rows[0].rowRect.left + rows[0].rowRect.right) / 2;
-    const int rowCy = (rows[0].rowRect.top + rows[0].rowRect.bottom) / 2;
-    const auto rowHit = DesktopNotesWidget::HitTest(rowCx, rowCy, layout, rows);
-    ExpectTrue(rowHit.action == DesktopNotesAction::ToggleItem && rowHit.itemId == 1,
-               "DesktopNotes_HitTestRowTogglesCorrectId");
+    const int chkCx  = (rows[0].checkRect.left + rows[0].checkRect.right) / 2;
+    const int chkCy  = (rows[0].checkRect.top + rows[0].checkRect.bottom) / 2;
+    const auto chkHit = DesktopNotesWidget::HitTest(chkCx, chkCy, layout, rows);
+    ExpectTrue(chkHit.action == DesktopNotesAction::ToggleItem && chkHit.itemId == 1,
+               "DesktopNotes_HitTestCheckboxTogglesCorrectId");
+
+    const int textCx  = (rows[0].textRect.left + rows[0].textRect.right) / 2;
+    const int textCy  = (rows[0].textRect.top + rows[0].textRect.bottom) / 2;
+    const auto txtHit = DesktopNotesWidget::HitTest(textCx, textCy, layout, rows);
+    ExpectTrue(txtHit.action == DesktopNotesAction::None,
+               "DesktopNotes_ClickingTaskContainerDoesNotToggle");
 
     // Headless 32-bit DIB rendering verification (Dark & Light Windows 11 palettes)
     DesktopNotesWidget widget;
@@ -234,7 +240,7 @@ int RunDesktopNotesTests() {
                                            WidgetViewMode::Scratchpad)
                        .action == DesktopNotesAction::ClearScratchpad,
                "DesktopNotes_HitTestClearBtnInScratchpadMode");
-    ExpectTrue(DesktopNotesWidget::HitTest(rowCx, rowCy, layout, rows, WidgetViewMode::Scratchpad).action ==
+    ExpectTrue(DesktopNotesWidget::HitTest(chkCx, chkCy, layout, rows, WidgetViewMode::Scratchpad).action ==
                    DesktopNotesAction::None,
                "DesktopNotes_TaskRowsIgnoredInScratchpadMode");
 

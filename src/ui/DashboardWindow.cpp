@@ -782,8 +782,11 @@ DashboardHitResult DashboardWindow::HitTest(int                                 
                 if (PointInRect(x, y, row.deleteBtn)) {
                     return {DashboardAction::TodoDeleteItem, row.itemId};
                 }
-                if (PointInRect(x, y, row.rowRect)) {
+                if (PointInRect(x, y, row.checkRect)) {
                     return {DashboardAction::TodoToggleItem, row.itemId};
+                }
+                if (PointInRect(x, y, row.rowRect)) {
+                    return {DashboardAction::TodoHoverRow, row.itemId};
                 }
             }
         }
@@ -1245,8 +1248,12 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
                 }
 
                 const bool rowHovered =
-                    ((viewModel.hovered.action == DashboardAction::TodoToggleItem ||
+                    ((viewModel.hovered.action == DashboardAction::TodoHoverRow ||
+                      viewModel.hovered.action == DashboardAction::TodoToggleItem ||
                       viewModel.hovered.action == DashboardAction::TodoDeleteItem) &&
+                     viewModel.hovered.itemId == row.itemId);
+                const bool checkHovered =
+                    (viewModel.hovered.action == DashboardAction::TodoToggleItem &&
                      viewModel.hovered.itemId == row.itemId);
                 if (rowHovered) {
                     DrawRoundedPanel(memDc, row.rowRect, btnRadius, pal.buttonHover, pal.buttonHover);
@@ -1259,8 +1266,11 @@ bool DashboardWindow::PaintToDc(HDC                       targetDc,
                     RECT chkRc = row.checkRect;
                     DrawTextW(memDc, L"\x2713", -1, &chkRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 } else {
-                    DrawRoundedPanel(
-                        memDc, row.checkRect, checkRadius, pal.background, pal.textSecondary);
+                    DrawRoundedPanel(memDc,
+                                     row.checkRect,
+                                     checkRadius,
+                                     checkHovered ? pal.buttonBg : pal.background,
+                                     checkHovered ? pal.accent : pal.textSecondary);
                 }
 
                 SelectObject(memDc, itemPtr->completed ? strikeFont_ : smallFont_);
@@ -1858,7 +1868,8 @@ LRESULT DashboardWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 HitTest(x, y, viewModel_.config.dashboardTab, layout_, todoRows_);
             if (hit.action == DashboardAction::TodoAcceptInput) {
                 CommitTodoInput();
-            } else if (hit.action != DashboardAction::None && onAction_) {
+            } else if (hit.action != DashboardAction::None &&
+                       hit.action != DashboardAction::TodoHoverRow && onAction_) {
                 onAction_(hit.action, hit.itemId);
             } else if (!notesView_.HandleLButtonUp(x, y)) {
                 scratchpadView_.HandleLButtonUp(x, y);

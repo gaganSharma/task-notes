@@ -54,6 +54,59 @@ HFONT CreateFluentFont(int pointSize, int dpi, int weight, BYTE strikeOut = FALS
     return CreateFontIndirectW(&lf);
 }
 
+bool IsFontInstalled(const wchar_t* faceName) noexcept {
+    HDC screenDc = GetDC(nullptr);
+    if (screenDc == nullptr) {
+        return false;
+    }
+    LOGFONTW lf{};
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(lf.lfFaceName, faceName, LF_FACESIZE);
+    bool found = false;
+    auto cb    = [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM lp) -> int {
+        *reinterpret_cast<bool*>(lp) = true;
+        return 0;
+    };
+    EnumFontFamiliesExW(screenDc, &lf, cb, reinterpret_cast<LPARAM>(&found), 0);
+    ReleaseDC(nullptr, screenDc);
+    return found;
+}
+
+HFONT CreateFluentIconFont(int pointSize, int dpi) {
+    const wchar_t* face = nullptr;
+    if (IsFontInstalled(L"Segoe Fluent Icons")) {
+        face = L"Segoe Fluent Icons";
+    } else if (IsFontInstalled(L"Segoe MDL2 Assets")) {
+        face = L"Segoe MDL2 Assets";
+    } else {
+        return nullptr;
+    }
+
+    const int effectiveDpi = (dpi > 0) ? dpi : constants::kBaseDpi;
+    LOGFONTW  lf{};
+    lf.lfHeight         = -((pointSize * effectiveDpi + 36) / 72);
+    lf.lfWeight         = FW_NORMAL;
+    lf.lfCharSet        = DEFAULT_CHARSET;
+    lf.lfOutPrecision   = OUT_DEFAULT_PRECIS;
+    lf.lfClipPrecision  = CLIP_DEFAULT_PRECIS;
+    lf.lfQuality        = CLEARTYPE_QUALITY;
+    lf.lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
+    lstrcpynW(lf.lfFaceName, face, LF_FACESIZE);
+    return CreateFontIndirectW(&lf);
+}
+
+void DrawFluentGlyph(HDC dc, HFONT iconFont, const RECT& r, wchar_t glyph, COLORREF color) {
+    if (iconFont == nullptr) {
+        return;
+    }
+    HGDIOBJ oldF = SelectObject(dc, iconFont);
+    SetTextColor(dc, color);
+    wchar_t buf[2] = {glyph, L'\0'};
+    RECT    tr     = r;
+    DrawTextW(dc, buf, 1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(dc, oldF);
+}
+
 void DrawRoundedBox(HDC dc, const RECT& r, int radius, COLORREF fillColor, COLORREF borderColor) {
     HBRUSH  brush    = CreateSolidBrush(fillColor);
     HPEN    pen      = CreatePen(PS_SOLID, 1, borderColor);
@@ -1018,7 +1071,8 @@ DesktopNotesHitResult DesktopNotesWidget::HitTest(
     }
     if (PointInRect(x, y, layout.listRect)) {
         for (const auto& row : rows) {
-            if (PointInRect(x, y, row.rowRect)) {
+            // Only clicking the checkbox toggles completion (prevents misclicking the task body)
+            if (PointInRect(x, y, row.checkRect)) {
                 return {DesktopNotesAction::ToggleItem, row.itemId};
             }
         }
@@ -1058,6 +1112,7 @@ bool DesktopNotesWidget::EnsureFonts(int dpi) {
     strikeFont_ = CreateFluentFont(9, effectiveDpi, FW_NORMAL, TRUE);
     smallFont_  = CreateFluentFont(8, effectiveDpi, FW_SEMIBOLD);
     buttonFont_ = CreateFluentFont(9, effectiveDpi, FW_SEMIBOLD);
+    iconFont_   = CreateFluentIconFont(11, effectiveDpi);
     fontDpi_    = effectiveDpi;
     return titleFont_ != nullptr && itemFont_ != nullptr;
 }
@@ -1074,6 +1129,7 @@ void DesktopNotesWidget::DestroyFonts() noexcept {
     del(strikeFont_);
     del(smallFont_);
     del(buttonFont_);
+    del(iconFont_);
     fontDpi_          = 0;
     lastTaskEditFont_ = nullptr;
 }
@@ -1252,15 +1308,16 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
                     continue;
                 }
 
-                const bool isHovered = (viewModel.hovered.action == DesktopNotesAction::ToggleItem &&
-                                        viewModel.hovered.itemId == row.itemId);
+                const bool isCheckHovered =
+                    (viewModel.hovered.action == DesktopNotesAction::ToggleItem &&
+                     viewModel.hovered.itemId == row.itemId);
                 DrawRoundedBox(memDc,
                                row.rowRect,
                                cardRadius,
-                               isHovered ? pal.buttonHover : pal.cardBg,
-                               isHovered ? pal.accent : pal.cardBorder);
+                               pal.cardBg,
+                               pal.cardBorder);
 
-                // Windows 11 checkbox
+                // Windows 11 checkbox (only interactive toggle target to prevent misclicks)
                 if (itemPtr->completed) {
                     DrawRoundedBox(memDc, row.checkRect, checkRadius, pal.accent, pal.accent);
                     SelectObject(memDc, smallFont_);
@@ -1271,8 +1328,8 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
                     DrawRoundedBox(memDc,
                                    row.checkRect,
                                    checkRadius,
-                                   pal.background,
-                                   isHovered ? pal.accent : pal.textSecondary);
+                                   isCheckHovered ? pal.buttonHover : pal.background,
+                                   isCheckHovered ? pal.accent : pal.textSecondary);
                 }
 
                 // Wrapped note text
@@ -1354,23 +1411,45 @@ bool DesktopNotesWidget::PaintToDc(HDC                          targetDc,
             return fg;
         };
 
+        // Native Windows 11 Segoe Fluent Icons / Win 10 Segoe MDL2 Assets (with GDI vector fallback)
         const COLORREF taskFg =
             drawRailBtn(layout.btnNewTask, DesktopNotesAction::CreateNewTask, showTaskInput, false);
-        DrawNewTaskIcon(memDc, layout.btnNewTask, taskFg, dpi);
+        if (iconFont_ != nullptr) {
+            // U+E710 Add (+) when closed, U+E711 Cancel (x) when inline task input is open
+            DrawFluentGlyph(memDc, iconFont_, layout.btnNewTask, showTaskInput ? L'\xE711' : L'\xE710', taskFg);
+        } else {
+            DrawNewTaskIcon(memDc, layout.btnNewTask, taskFg, dpi);
+        }
 
         const COLORREF noteFg =
             drawRailBtn(layout.btnNewNote, DesktopNotesAction::CreateNewNote, false, false);
-        DrawNewNoteIcon(memDc, layout.btnNewNote, noteFg, dpi);
+        if (iconFont_ != nullptr) {
+            // U+E8A5 Document (page with text lines) for New Note
+            DrawFluentGlyph(memDc, iconFont_, layout.btnNewNote, L'\xE8A5', noteFg);
+        } else {
+            DrawNewNoteIcon(memDc, layout.btnNewNote, noteFg, dpi);
+        }
 
         const bool inScratchpad = (viewModel.viewMode == WidgetViewMode::Scratchpad);
         const COLORREF spFg     = drawRailBtn(
             layout.btnToggleScratchpad, DesktopNotesAction::ToggleScratchpadMode, inScratchpad, false);
-        DrawScratchpadIcon(memDc, layout.btnToggleScratchpad, spFg, dpi);
+        if (iconFont_ != nullptr) {
+            // U+E70B QuickNote (Scratchpad) in Tasks mode -> U+E9D5 Checklist (Tasks) in Scratchpad mode
+            DrawFluentGlyph(
+                memDc, iconFont_, layout.btnToggleScratchpad, inScratchpad ? L'\xE9D5' : L'\xE70B', spFg);
+        } else {
+            DrawScratchpadIcon(memDc, layout.btnToggleScratchpad, spFg, dpi);
+        }
 
         if (inScratchpad) {
             const COLORREF clrFg = drawRailBtn(
                 layout.btnClearScratchpad, DesktopNotesAction::ClearScratchpad, false, true);
-            DrawClearIcon(memDc, layout.btnClearScratchpad, clrFg, dpi);
+            if (iconFont_ != nullptr) {
+                // U+E74D Delete (trash bin)
+                DrawFluentGlyph(memDc, iconFont_, layout.btnClearScratchpad, L'\xE74D', clrFg);
+            } else {
+                DrawClearIcon(memDc, layout.btnClearScratchpad, clrFg, dpi);
+            }
         }
     }
 

@@ -23,6 +23,7 @@ enum class DashboardAction {
     SelectTabSettings,
     TodoAcceptInput,
     TodoClearCompleted,
+    TodoHoverRow,
     TodoToggleItem,
     TodoDeleteItem,
     WidgetEnableOn,

@@ -132,6 +132,18 @@ int RunDashboardTests() {
                    (rows[0].rowRect.bottom - rows[0].rowRect.top),
                "Dashboard_MultiLineTodoRowTallerThanSingleLine");
 
+    const int chkCx  = (rows[0].checkRect.left + rows[0].checkRect.right) / 2;
+    const int chkCy  = (rows[0].checkRect.top + rows[0].checkRect.bottom) / 2;
+    const auto chkHit = DashboardWindow::HitTest(chkCx, chkCy, DashboardTab::Tasks, tasksLayout, rows);
+    ExpectTrue(chkHit.action == DashboardAction::TodoToggleItem && chkHit.itemId == 10,
+               "Dashboard_HitTestCheckboxTogglesItem");
+
+    const int txtCx  = (rows[0].textRect.left + rows[0].textRect.right) / 2;
+    const int txtCy  = (rows[0].textRect.top + rows[0].textRect.bottom) / 2;
+    const auto txtHit = DashboardWindow::HitTest(txtCx, txtCy, DashboardTab::Tasks, tasksLayout, rows);
+    ExpectTrue(txtHit.action == DashboardAction::TodoHoverRow && txtHit.itemId == 10,
+               "Dashboard_ClickingTaskBodyDoesNotToggleComplete");
+
     const int delCx = (rows[0].deleteBtn.left + rows[0].deleteBtn.right) / 2;
     const int delCy = (rows[0].deleteBtn.top + rows[0].deleteBtn.bottom) / 2;
     const auto delHit = DashboardWindow::HitTest(delCx, delCy, DashboardTab::Tasks, tasksLayout, rows);
